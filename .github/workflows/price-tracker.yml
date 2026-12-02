@@ -1,0 +1,36 @@
+name: Meesho Price Tracker
+
+on:
+  schedule:
+    - cron: '30 5 * * *'      # 05:30 UTC = 11:00 AM IST, daily
+  workflow_dispatch: {}        # manual "Run workflow" button bhi
+
+permissions:
+  contents: write              # data/ commit karne ke liye
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install deps
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Run price tracker
+        run: python meesho_price_tracker.py
+
+      - name: Commit updated Excel
+        run: |
+          git config user.name  "price-bot"
+          git config user.email "price-bot@users.noreply.github.com"
+          git add data/
+          git commit -m "Prices $(date -u +%F)" || echo "no changes to commit"
+          git pull --rebase --autostash origin ${GITHUB_REF_NAME} || true
+          git push
