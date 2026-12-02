@@ -419,6 +419,19 @@ def update_excel(records, handle, label):
 def pc_idx(hmap, name):
     return hmap[name]
 
+def write_appsscript_list(records, handle):
+    """Discovered saare listings ka ready {sku,url} array -> Google Apps Script me paste karne ke liye."""
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = OUT_DIR / f"appsscript_products_{handle}.js"
+    lines = ["// Ye poora PRODUCTS array Code.gs me replace kar do (auto-generated):", "var PRODUCTS = ["]
+    for r in records:
+        sku = (str(r.get("Catalog Name") or "")).replace('"', "'")
+        link = r.get("Product Link") or ""
+        lines.append('  { sku: "%s", url: "%s" },' % (sku, link))
+    lines.append("];")
+    path.write_text("\n".join(lines), encoding="utf-8")
+    print(f"  wrote -> {path}  ({len(records)} listings)")
+
 # ----------------------------------------------------------------------------
 def main():
     print(f"Meesho Price Tracker  |  {TODAY}")
@@ -434,6 +447,7 @@ def main():
                   "Debug: HEADLESS=False karke dekho.")
             continue
         update_excel(recs, store["handle"], store["label"])
+        write_appsscript_list(recs, store["handle"])
     print("\nDone.")
 
 if __name__ == "__main__":

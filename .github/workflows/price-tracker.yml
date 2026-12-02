@@ -1,9 +1,12 @@
 name: Meesho Price Tracker
 
+# NOTE: Meesho (Akamai) GitHub ke datacenter IP ko block karta hai -> ye workflow
+# 0 product laata hai. Daily auto-schedule isliye BAND hai. Cloud daily run ke liye
+# Google Apps Script (appsscript/Code.gs) use karo; full discovery ke liye local PC.
 on:
-  schedule:
-    - cron: '30 5 * * *'      # 05:30 UTC = 11:00 AM IST, daily
-  workflow_dispatch: {}        # manual "Run workflow" button bhi
+  # schedule:
+  #   - cron: '30 5 * * *'    # disabled: Meesho blocks GitHub runner IP
+  workflow_dispatch: {}        # sirf manual run (reference/testing)
 
 permissions:
   contents: write              # data/ commit karne ke liye
