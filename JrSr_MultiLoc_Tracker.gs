@@ -608,6 +608,32 @@ function testFlipkartParse() {
 }
 
 /* ---- schedule: DAILY auto-run ---- */
+/* ---- ALTERNATIVE ENDPOINT TEST: which Amazon URL returns price w/o block? ---- */
+function testAmazonEndpoints() {
+  var DESK_UA = BROWSER_UA;
+  var MOB_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1";
+  var GBOT_UA = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+  var asins = AMAZON_SEED_ASINS.slice(0, 3);
+  asins.forEach(function (a, k) {
+    if (k) Utilities.sleep(2000);
+    function tryit(tag, url, ua) {
+      try {
+        var r = UrlFetchApp.fetch(url, { muteHttpExceptions: true,
+          headers: { "user-agent": ua, "accept": "text/html,application/xhtml+xml", "accept-language": "en-IN,en;q=0.9" } });
+        var t = r.getContentText();
+        var m = t.match(/a-price-whole">([\d,]+)/) || t.match(/"priceAmount"\s*:\s*(\d+(?:\.\d+)?)/) || t.match(/a-offscreen">\s*₹\s*([\d,]+)/);
+        var cap = t.length < 60000 && /validateCaptcha|Type the characters|api-services-support/i.test(t);
+        Logger.log(a + " " + tag + " code=" + r.getResponseCode() + " len=" + t.length + " cap=" + cap + " price=" + (m ? m[1] : null));
+      } catch (e) { Logger.log(a + " " + tag + " ERR " + String(e).slice(0, 40)); }
+      Utilities.sleep(1500);
+    }
+    tryit("DP  ", "https://www.amazon.in/dp/" + a, DESK_UA);
+    tryit("MOB ", "https://www.amazon.in/gp/aw/d/" + a, MOB_UA);
+    tryit("AOD ", "https://www.amazon.in/gp/aod/ajax/ref=auto_load_aod?asin=" + a + "&pc=dp", DESK_UA);
+    tryit("GBOT", "https://www.amazon.in/dp/" + a, GBOT_UA);
+  });
+}
+
 function setupSchedule() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var h = t.getHandlerFunction();
