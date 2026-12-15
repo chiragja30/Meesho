@@ -1,23 +1,22 @@
 /************************************************************************
  * Jr.Sr. (Amour Hygiene) — Meesho MULTI-LOCATION Price & Stock Tracker
  * ---------------------------------------------------------------------
- * Har run me chaaron location seller accounts ka poora catalog feed
- * fetch karta hai (Google servers Meesho tak pahunchte hain), aur:
- *   Sheet 1 "Live - All Locations"  -> har PID ki ek row, har location
- *       ka price + stock (✓/OOS), min price, cheapest location, aur
- *       flag: MP me OOS par kisi aur location pe live?  (refresh each run)
- *   Sheet 2 "Price History"         -> har run ek dated column (min live
- *       price across locations), up=red / down=green highlight.
+ * SAB EK HI SHEET ME ("Jr Sr All Locations") — koi nayi sheet nahi.
+ * Har run me chaaron location accounts ka poora catalog feed fetch
+ * karta hai (Google servers Meesho tak pahunchte hain), aur:
+ *   - Static block (refresh): PID, Name, Category, Variants, Link,
+ *     har location ka Price + Stock(✓/OOS), Min ₹, Cheapest At,
+ *     Price Across Locations (Same/Varies), MP-OOS-live-elsewhere flag.
+ *   - Dated price column (har run ek nayi, newest-first): min live price,
+ *     price GHATE = light green, price BADHE = light red (vs pichhla run).
  *
  * SETUP (one-time):
- *   1. Is sheet me Extensions > Apps Script -> ye code paste -> Save.
- *   2. Run > trackPrices -> pehli baar Google authorization (Allow).
- *   3. Triggers (clock icon) > Add Trigger: function=trackPrices,
- *      event=Time-driven, Week timer, Monday  (ek trigger)
- *      + ek aur trigger Thursday ke liye. (week me 2 baar)
+ *   1. Run > trackPrices  -> pehli baar Google authorization (Allow).
+ *   2. Run > setupSchedule -> har 3 din auto-run trigger ban jaata hai.
  ************************************************************************/
 
 var SPREADSHEET_ID = "1LU3fvdCEI12pCmib4IXHQdj0pvdlyjBTiL1hMoMqRsg";
+var SHEET_NAME     = "Jr Sr All Locations";
 
 // Amour ke 4 Meesho location accounts (name, public handle, masked feed id)
 var STORES = [
@@ -65,7 +64,7 @@ function fetchStoreCatalogs_(mask) {
 /* ---- main ---- */
 function trackPrices() {
   var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  var data = {};   // pid -> { name, cat, nd, stores:{ STORE:{price,mrp,slug} } }
+  var data = {};   // pid -> { name, cat, nd, stores:{ STORE:{price,mrp} } }
   var order = [];
 
   for (var s = 0; s < STORES.length; s++) {
@@ -83,166 +82,138 @@ function trackPrices() {
                         nd: cat.num_designs || pids.length, stores: {} };
           order.push(pid);
         }
-        data[pid].stores[st.name] = {
-          price: cat.min_product_price, mrp: cat.original_price,
-          slug: Number(pid).toString(36)
-        };
+        data[pid].stores[st.name] = { price: cat.min_product_price, mrp: cat.original_price };
       }
     }
   }
 
-  writeLive_(ss, data, order);
-  writeHistory_(ss, data, order);
+  writeSheet_(ss, data, order);
 }
 
-/* ---- Sheet 1: Live - All Locations (overwrite each run) ---- */
-function writeLive_(ss, data, order) {
-  var name = "Live - All Locations";
-  var sh = ss.getSheetByName(name) || ss.insertSheet(name, 0);
-  sh.clear();
+/* ---- single sheet: static block (refresh) + dated price column (history) ---- */
+function writeSheet_(ss, data, order) {
+  var STATIC = 5 + STORES.length * 2 + 4; // PID,Name,Cat,Variants,Link + (₹,Stk)*n + Min,CheapestAt,PriceAcross,Flag
 
-  var hdr = ["PID", "SKU Name", "Category", "Variants"];
-  for (var s = 0; s < STORES.length; s++) hdr.push(STORES[s].name + " ₹", STORES[s].name + " Stock");
-  hdr.push("Min ₹", "Cheapest At", "Price Across Locations", "MP OOS, live elsewhere?", "Link");
-
-  var rows = [hdr];
-  for (var i = 0; i < order.length; i++) {
-    var pid = order[i], d = data[pid];
-    var row = [pid, d.name, d.cat, d.nd];
-    var min = null, max = null, minAt = "", anySlug = "", mpSlug = "";
-    var liveStores = 0, mpLive = false, livePrices = [];
-    for (var s = 0; s < STORES.length; s++) {
-      var stn = STORES[s].name, e = d.stores[stn];
-      if (e) {
-        row.push(e.price, "✓");
-        liveStores++;
-        if (stn === "MP") mpLive = true;
-        if (e.price != null) {
-          livePrices.push(e.price);
-          if (min === null || e.price < min) { min = e.price; minAt = stn; }
-          if (max === null || e.price > max) { max = e.price; }
-        }
-        if (!anySlug) anySlug = e.slug;
-        if (stn === "MP") mpSlug = e.slug;
-      } else {
-        row.push("", "OOS");
-      }
-    }
-    row.push(min === null ? "" : min, minAt);
-    // Price Across Locations: Same vs Varies
-    var spread = "";
-    if (livePrices.length > 0) spread = (min === max) ? ("Same ₹" + min) : ("Varies ₹" + min + "–₹" + max);
-    row.push(spread);
-    row.push((!mpLive && liveStores > 0) ? "YES" : "");
-    var slug = mpSlug || anySlug;
-    row.push(slug ? (PDP_BASE + slug) : "");
-    rows.push(row);
+  var sh = ss.getSheetByName(SHEET_NAME);
+  if (!sh) {
+    var shs = ss.getSheets();
+    if (shs.length === 1 && shs[0].getLastRow() < 1) sh = shs[0].setName(SHEET_NAME);
+    else sh = ss.insertSheet(SHEET_NAME);
   }
 
-  sh.getRange(1, 1, rows.length, hdr.length).setValues(rows);
+  // header (first time)
+  var hdr = ["PID", "SKU Name", "Category", "Variants", "Link"];
+  for (var s = 0; s < STORES.length; s++) hdr.push(STORES[s].name + " ₹", STORES[s].name + " Stk");
+  hdr.push("Min ₹", "Cheapest At", "Price Across Locations", "MP OOS, live elsewhere?");
+  if (sh.getLastRow() < 1) {
+    sh.getRange(1, 1, 1, STATIC).setValues([hdr])
+      .setFontWeight("bold").setBackground("#263238").setFontColor("#ffffff");
+    sh.setFrozenRows(1);
+    sh.setFrozenColumns(2);
+  }
 
-  // formatting
-  sh.getRange(1, 1, 1, hdr.length).setFontWeight("bold").setBackground("#263238").setFontColor("#ffffff");
-  sh.setFrozenRows(1);
-  sh.setFrozenColumns(2);
-  var nR = rows.length - 1;
-  if (nR > 0) {
-    // stock cells color + MP-OOS flag highlight
-    var flagCol = hdr.indexOf("MP OOS, live elsewhere?") + 1;
-    for (var s = 0; s < STORES.length; s++) {
-      var stockCol = 4 + (s * 2) + 2; // Variants=4; each store price,stock
-      var rng = sh.getRange(2, stockCol, nR, 1);
-      var vals = rng.getValues(), bg = [];
-      for (var r = 0; r < vals.length; r++) bg.push([vals[r][0] === "OOS" ? "#ffebee" : "#e8f5e9"]);
+  // existing rows -> pid order + fallback name/cat/link (for delisted pids)
+  var lastRow = sh.getLastRow(), existOrder = [], fallback = {};
+  if (lastRow >= 2) {
+    var block = sh.getRange(2, 1, lastRow - 1, STATIC).getValues();
+    for (var i = 0; i < block.length; i++) {
+      var pp = block[i][0];
+      existOrder.push(pp);
+      fallback[pp] = { name: block[i][1], cat: block[i][2], link: block[i][4] };
+    }
+  }
+  var seen = {};
+  existOrder.forEach(function (p) { seen[p] = 1; });
+  var fullOrder = existOrder.slice();
+  order.forEach(function (p) { if (!seen[p]) { fullOrder.push(p); seen[p] = 1; } });
+
+  // build static rows + today's min live price per row
+  var rows = [], mins = [];
+  for (var r = 0; r < fullOrder.length; r++) {
+    var pid = fullOrder[r], d = data[pid], row, min = null;
+    if (d) {
+      row = [pid, d.name, d.cat, d.nd, PDP_BASE + Number(pid).toString(36)];
+      var minAt = "", max = null, mpLive = false, liveN = 0, lp = [];
+      for (var s2 = 0; s2 < STORES.length; s2++) {
+        var e = d.stores[STORES[s2].name];
+        if (e) {
+          row.push(e.price, "✓"); liveN++;
+          if (STORES[s2].name === "MP") mpLive = true;
+          if (e.price != null) {
+            lp.push(e.price);
+            if (min === null || e.price < min) { min = e.price; minAt = STORES[s2].name; }
+            if (max === null || e.price > max) max = e.price;
+          }
+        } else { row.push("", "OOS"); }
+      }
+      row.push(min === null ? "" : min, minAt);
+      row.push(lp.length ? (min === max ? ("Same ₹" + min) : ("Varies ₹" + min + "–₹" + max)) : "");
+      row.push((!mpLive && liveN > 0) ? "YES" : "");
+    } else {
+      var fb = fallback[pid] || { name: "", cat: "", link: "" };
+      row = [pid, fb.name, fb.cat, "", fb.link];
+      for (var s3 = 0; s3 < STORES.length; s3++) row.push("", "OOS");
+      row.push("", "", "", "");
+    }
+    rows.push(row);
+    mins.push(min === null ? "" : min);
+  }
+
+  var nR = rows.length;
+  if (nR) sh.getRange(2, 1, nR, STATIC).setValues(rows);
+
+  // colour static: stock cells, flag, price-across
+  if (nR) {
+    for (var s4 = 0; s4 < STORES.length; s4++) {
+      var stkCol = 6 + s4 * 2 + 1;
+      var rng = sh.getRange(2, stkCol, nR, 1), v = rng.getValues(), bg = [];
+      for (var k = 0; k < v.length; k++) bg.push([v[k][0] === "OOS" ? "#ffebee" : "#e8f5e9"]);
       rng.setBackgrounds(bg);
     }
-    var fRng = sh.getRange(2, flagCol, nR, 1), fv = fRng.getValues(), fb = [];
-    for (var r = 0; r < fv.length; r++) fb.push([fv[r][0] === "YES" ? "#fff176" : null]);
-    fRng.setBackgrounds(fb);
-    var spreadCol = hdr.indexOf("Price Across Locations") + 1;
-    var spRng = sh.getRange(2, spreadCol, nR, 1), sv = spRng.getValues(), sb = [];
-    for (var r = 0; r < sv.length; r++) sb.push([String(sv[r][0]).indexOf("Varies") === 0 ? "#ffe0b2" : null]);
-    spRng.setBackgrounds(sb);
+    var fr = sh.getRange(2, STATIC, nR, 1), fv = fr.getValues(), fb2 = [];
+    for (var k2 = 0; k2 < fv.length; k2++) fb2.push([fv[k2][0] === "YES" ? "#fff176" : null]);
+    fr.setBackgrounds(fb2);
+    var sr = sh.getRange(2, STATIC - 1, nR, 1), sv = sr.getValues(), sb = [];
+    for (var k3 = 0; k3 < sv.length; k3++) sb.push([String(sv[k3][0]).indexOf("Varies") === 0 ? "#ffe0b2" : null]);
+    sr.setBackgrounds(sb);
   }
-  for (var col = 1; col <= hdr.length; col++) sh.autoResizeColumn(col);
 
-  // summary note
-  var liveTotal = {};
-  STORES.forEach(function (x) { liveTotal[x.name] = 0; });
-  var mpOosElse = 0;
-  for (var i = 0; i < order.length; i++) {
-    var d = data[order[i]], mpLive = !!d.stores["MP"], anyLive = false;
-    STORES.forEach(function (x) { if (d.stores[x.name]) { liveTotal[x.name]++; if (x.name !== "MP") anyLive = true; } });
-    if (!mpLive && anyLive) mpOosElse++;
+  // dated price column (newest-first) at STATIC+1 ; green=down, red=up vs previous
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "dd-MMM");
+  sh.insertColumnBefore(STATIC + 1);
+  sh.getRange(1, STATIC + 1).setValue(today)
+    .setFontWeight("bold").setBackground("#1b5e20").setFontColor("#ffffff");
+  if (nR) {
+    sh.getRange(2, STATIC + 1, nR, 1).setValues(mins.map(function (m) { return [m]; }));
+    if (sh.getLastColumn() >= STATIC + 2) {
+      var prev = sh.getRange(2, STATIC + 2, nR, 1).getValues(), bg = [];
+      for (var r2 = 0; r2 < nR; r2++) {
+        var a = mins[r2], b = prev[r2][0], col = null;
+        if (a !== "" && b !== "" && !isNaN(a) && !isNaN(b)) {
+          if (a > b) col = "#ffcdd2";       // price UP -> light red
+          else if (a < b) col = "#c8e6c9";  // price DOWN -> light green
+        }
+        bg.push([col]);
+      }
+      sh.getRange(2, STATIC + 1, nR, 1).setBackgrounds(bg);
+    }
   }
-  Logger.log("Updated " + new Date() + " | unique PIDs: " + order.length +
-             " | live per store: " + JSON.stringify(liveTotal) +
-             " | MP-OOS-but-live-elsewhere: " + mpOosElse);
+
+  SpreadsheetApp.flush();
 }
 
-/* ---- Sheet 2: Price History (min live price across locations) ---- */
-function writeHistory_(ss, data, order) {
-  var name = "Price History";
-  var sh = ss.getSheetByName(name);
-  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "dd-MMM");
-
-  if (!sh) {
-    sh = ss.insertSheet(name);
-    sh.getRange(1, 1, 1, 2).setValues([["PID", "SKU Name"]]).setFontWeight("bold");
-    sh.setFrozenRows(1); sh.setFrozenColumns(2);
-  }
-
-  // map existing pid -> row
-  var last = sh.getLastRow();
-  var rowOf = {};
-  if (last >= 2) {
-    var pidCol = sh.getRange(2, 1, last - 1, 1).getValues();
-    for (var i = 0; i < pidCol.length; i++) rowOf[pidCol[i][0]] = i + 2;
-  }
-
-  // insert new dated column at C (newest first)
-  sh.insertColumnBefore(3);
-  sh.getRange(1, 3).setValue(today).setFontWeight("bold").setBackground("#263238").setFontColor("#ffffff");
-
-  // append any new pids at bottom
-  for (var i = 0; i < order.length; i++) {
-    var pid = order[i];
-    if (!rowOf[pid]) {
-      last = Math.max(last, 1) + 1;
-      sh.getRange(last, 1, 1, 2).setValues([[pid, data[pid].name]]);
-      rowOf[pid] = last;
-    }
-  }
-
-  // write today's min live price per pid
-  var writes = [];
-  for (var i = 0; i < order.length; i++) {
-    var pid = order[i], d = data[pid], min = null;
-    STORES.forEach(function (x) { var e = d.stores[x.name]; if (e && e.price != null && (min === null || e.price < min)) min = e.price; });
-    writes.push({ row: rowOf[pid], val: (min === null ? "" : min) });
-  }
-  writes.forEach(function (w) { sh.getRange(w.row, 3).setValue(w.val); });
-
-  // highlight vs previous column (D)
-  var lastRow = sh.getLastRow();
-  if (lastRow >= 2 && sh.getLastColumn() >= 4) {
-    var cur = sh.getRange(2, 3, lastRow - 1, 1).getValues();
-    var prev = sh.getRange(2, 4, lastRow - 1, 1).getValues();
-    var bg = [];
-    for (var r = 0; r < cur.length; r++) {
-      var a = cur[r][0], b = prev[r][0], color = null;
-      if (a !== "" && b !== "" && !isNaN(a) && !isNaN(b)) {
-        if (a > b) color = "#ffcdd2";      // price up -> red
-        else if (a < b) color = "#c8e6c9"; // price down -> green
-      }
-      bg.push([color]);
-    }
-    sh.getRange(2, 3, cur.length, 1).setBackgrounds(bg);
-  }
+/* ---- schedule: har 3 din auto-run ---- */
+function setupSchedule() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === "trackPrices") ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger("trackPrices").timeBased().everyDays(3).atHour(8).create();
 }
 
 /* ---- manual run menu ---- */
 function onOpen() {
   SpreadsheetApp.getUi().createMenu("Jr.Sr. Tracker")
-    .addItem("Run now (all locations)", "trackPrices").addToUi();
+    .addItem("Run now (all locations)", "trackPrices")
+    .addItem("Setup auto-run (every 3 days)", "setupSchedule")
+    .addToUi();
 }
