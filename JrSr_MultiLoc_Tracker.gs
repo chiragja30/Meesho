@@ -179,25 +179,22 @@ function writePriceSheet_(ss, sheetName, data, order, staticCols, rowFn, headers
   SpreadsheetApp.flush();
 }
 
-/* ---- FEASIBILITY TEST: can GAS fetch Flipkart/Amazon prices? ---- */
+/* ---- INSPECT: Amazon product page price + variation ASIN structure ---- */
 function testMarketplaces() {
   var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-  var urls = [
-    ["Flipkart-baby", "https://www.flipkart.com/jr-sr-advanced-leak-protection-pant-diapers-l/p/itm3025ff6dc2cd7?pid=DPRGTHKJHZWY8VQP"],
-    ["Amazon-search", "https://www.amazon.in/s?k=jr+sr+diapers"],
-    ["Amazon-seller", "https://www.amazon.in/s?me=A1RFVRZQXVODC6"]
-  ];
-  urls.forEach(function (u) {
-    try {
-      var res = UrlFetchApp.fetch(u[1], { muteHttpExceptions: true, followRedirects: true,
-        headers: { "user-agent": UA, "accept": "text/html", "accept-language": "en-IN,en;q=0.9" } });
-      var t = res.getContentText();
-      var asins = [];
-      var m = t.match(/\/dp\/([A-Z0-9]{10})/g) || [];
-      for (var i = 0; i < m.length; i++) { var a = m[i].slice(4); if (asins.indexOf(a) < 0) asins.push(a); }
-      Logger.log(u[0] + " -> code=" + res.getResponseCode() + " len=" + t.length + " ASINs=" + asins.length + " " + asins.slice(0, 8).join(","));
-    } catch (e) { Logger.log(u[0] + " -> ERROR " + String(e).slice(0, 80)); }
-  });
+  var res = UrlFetchApp.fetch("https://www.amazon.in/dp/B0CJNRTQH3", { muteHttpExceptions: true,
+    headers: { "user-agent": UA, "accept": "text/html", "accept-language": "en-IN,en;q=0.9" } });
+  var t = res.getContentText();
+  function g(re){var m=t.match(re);return m?(m[1]||m[0]).slice(0,60):null;}
+  Logger.log("code=" + res.getResponseCode() + " len=" + t.length);
+  Logger.log("title=" + g(/<title>([^<]{5,70})/));
+  Logger.log("priceToPay=" + g(/"priceToPay"[\s\S]{0,120}?"value":\s*([\d.]+)/));
+  Logger.log("a-price-whole=" + g(/a-price-whole">([\d,]+)/));
+  Logger.log("displayPrice=" + g(/"displayPrice":"[^0-9]*([\d,]+)/));
+  Logger.log("hasTwister=" + /twister|dimensionValuesDisplayData|asinVariationValues/.test(t));
+  var dv = t.match(/"dimensionValuesDisplayData"\s*:\s*\{([\s\S]{0,2000}?)\}/);
+  var asins = dv ? (dv[1].match(/"([A-Z0-9]{10})"\s*:/g) || []).map(function(x){return x.replace(/[":\s]/g,"");}) : [];
+  Logger.log("variationASINs(" + asins.length + ")=" + asins.slice(0, 12).join(","));
 }
 
 /* =====================================================================
