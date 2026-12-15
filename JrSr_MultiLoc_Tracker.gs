@@ -543,7 +543,8 @@ function fetchAmazonRow_(row) {
 
 function parseAmazon_(html) {
   var out = { price: null, oos: false, name: "", captcha: false };
-  if (/validateCaptcha|Type the characters you see in this image/i.test(html)) { out.captcha = true; return out; }
+  // asli captcha page chhota hota hai (~5-10 KB); product page MBs ka
+  if (html.length < 60000 && /validateCaptcha|Type the characters you see|api-services-support@amazon/i.test(html)) { out.captcha = true; return out; }
   var t = html.match(/id="productTitle"[^>]*>([\s\S]*?)<\/span>/i);
   if (t) out.name = decodeHtml_(t[1]);
   // main buy-box price: corePrice block ke andar pehla a-price-whole
@@ -563,6 +564,21 @@ function parseAmazon_(html) {
   var avSeg = av >= 0 ? html.substr(av, 1500) : "";
   if (/Currently unavailable|out of stock/i.test(avSeg) || html.indexOf('id="outOfStock"') >= 0) out.oos = true;
   return out;
+}
+
+/* ---- PARSE TEST (sheet ko nahi chhedta): pehle 3 Amazon ASINs ---- */
+function testAmazonParse() {
+  AMAZON_SEED_ASINS.slice(0, 3).forEach(function (a, k) {
+    if (k) Utilities.sleep(MP_GAP_MS);
+    var url = "https://www.amazon.in/dp/" + a;
+    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true,
+      headers: { "user-agent": BROWSER_UA, "accept": "text/html,application/xhtml+xml", "accept-language": "en-IN,en;q=0.9" } });
+    var t = res.getContentText(), p = parseAmazon_(t);
+    var title = ((t.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || "").slice(0, 60);
+    Logger.log(a + " code=" + res.getResponseCode() + " len=" + t.length + " captcha=" + p.captcha + " price=" + p.price +
+      " oos=" + p.oos + " core=" + (t.indexOf("corePriceDisplay_desktop_feature_div") >= 0) +
+      " whole=" + ((t.match(/class="a-price-whole">([\d,]+)/) || [])[1]) + " | title=" + title + " | name=" + p.name.slice(0, 50));
+  });
 }
 
 /* ---- PARSE TEST (sheet ko nahi chhedta): pehle kuch Flipkart rows ---- */
