@@ -14,7 +14,7 @@
  * AMAZON sheet:   ASIN | SKU Name | Link | <dated prices...>
  *   (Link column me amazon.in product link ya ASIN paste karo.)
  *
- * Daily: trackPrices (Meesho + Flipkart) 7 AM, trackAmazon 8 AM.
+ * Daily: trackPrices (Meesho + Flipkart) 7 AM; trackAmazon 8 AM, 12, 4 PM, 8 PM (sirf khaali rows).
  * Har sheet ka apna guard: fetch khaali aaye to woh sheet untouched.
  * SETUP: Run trackPrices (auth), phir Run setupSchedule (DAILY auto-run).
  ************************************************************************/
@@ -203,7 +203,7 @@ function testMarketplaces() {
 /* =====================================================================
  * DAILY ENTRY POINTS (Google ka 6-min limit dekhte hue do triggers):
  *   trackPrices  -> Meesho + Flipkart   (roz ~7 AM)
- *   trackAmazon  -> Amazon (47+ ASINs)  (roz ~8 AM)
+ *   trackAmazon  -> Amazon (47+ ASINs)  (roz 8/12/16/20 baje, khaali rows)
  * Har sheet alag try/catch me, taaki ek fail ho to baaki chalti rahein.
  * ===================================================================== */
 function trackPrices() {
@@ -368,17 +368,31 @@ function ensureMarketSheet_(ss, name, headers, note, seed) {
 /* Rows padho (row 3 se), har row ke liye fetchFn chalao, phir dated column likho.
  * fetchFn(row) -> {key, name, link, price}  ; price = number | "OOS" | null(fail)
  * Guard: ek bhi row ka result na aaye (sab fail) to sheet untouched. */
-function runMarketSheet_(sh, label, fetchFn) {
+function runMarketSheet_(sh, label, fetchFn, opts) {
+  opts = opts || {};
   var last = sh.getLastRow();
   if (last < MP_DATA_ROW) { Logger.log(label + ": koi row nahi, skip."); return; }
   var n = last - MP_DATA_ROW + 1;
   var vals = sh.getRange(MP_DATA_ROW, 1, n, 3).getValues();
   var results = [], ok = 0, tried = 0, oos = 0, t0 = Date.now(), outOfTime = false;
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "dd-MMM");
+  var head = sh.getLastColumn() >= 4 ? String(sh.getRange(1, 4).getDisplayValue()) : "";
+  // fillGaps: aaj ka column pehle se hai to sirf khaali rows fetch karo, bhare hue rehne do
+  var existing = (opts.fillGaps && head === today) ? sh.getRange(MP_DATA_ROW, 4, n, 1).getValues() : null;
+  var startFails = 0;
 
   for (var i = 0; i < n; i++) {
     var row = { key: String(vals[i][0] || "").trim(), name: String(vals[i][1] || "").trim(),
                 link: String(vals[i][2] || "").trim() };
     if (!row.key && !row.link) { results.push(null); continue; }   // khaali row: skip
+    if (existing && existing[i][0] !== "" && existing[i][0] !== null) {  // aaj pehle hi mil gaya
+      results.push({ key: row.key, name: row.name, link: row.link, price: existing[i][0], keep: true });
+      continue;
+    }
+    if (opts.stopAfterFails && ok === 0 && startFails >= opts.stopAfterFails) {  // shuru me hi block: aage try mat karo
+      results.push({ key: row.key, name: row.name, link: row.link, price: null });
+      continue;
+    }
     if (Date.now() - t0 > MP_BUDGET_MS) {           // time khatam: baaki rows blank, data safe
       if (!outOfTime) Logger.log(label + ": time budget khatam, baaki rows skip.");
       outOfTime = true;
@@ -389,13 +403,14 @@ function runMarketSheet_(sh, label, fetchFn) {
     tried++;
     var r = null;
     try { r = fetchFn(row); } catch (e) { Logger.log("  row " + (MP_DATA_ROW + i) + " error " + String(e).slice(0, 80)); }
-    if (r && r.price != null) { ok++; if (r.price === "OOS") oos++; }
+    if (r && r.price != null) { ok++; if (r.price === "OOS") oos++; } else startFails++;
     results.push(r || { key: row.key, name: row.name, link: row.link, price: null });
     Logger.log("  " + label + " r" + (MP_DATA_ROW + i) + " " + (r ? r.key : row.key) + " -> " + (r ? r.price : "FAIL"));
   }
 
   Logger.log(label + " fetched: rows=" + tried + " ok=" + ok + " oos=" + oos + " failed=" + (tried - ok));
   if (tried === 0) return;
+  if (startFails >= (opts.stopAfterFails || 1e9) && ok === 0) Logger.log(label + ": shuru ke " + startFails + " fail, baaki is run me skip.");
   if (ok === 0) { Logger.log("ABORT: " + label + " fetch khaali (block?). Sheet unchanged."); return; }
 
   // static columns: PID/ASIN, naam, clean link bharo (sirf jahan mila)
@@ -407,8 +422,6 @@ function runMarketSheet_(sh, label, fetchFn) {
   sh.getRange(MP_DATA_ROW, 1, n, 3).setValues(stat);
 
   // dated price column at D (newest first). Same din dobara chale to D overwrite.
-  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "dd-MMM");
-  var head = sh.getLastColumn() >= 4 ? String(sh.getRange(1, 4).getDisplayValue()) : "";
   if (head !== today) sh.insertColumnBefore(4);
   sh.getRange(1, 4).setNumberFormat("@").setValue(today)
     .setFontWeight("bold").setBackground("#1b5e20").setFontColor("#ffffff");
@@ -502,7 +515,7 @@ function trackAmazon() {
   var sh = ensureMarketSheet_(ss, AMAZON_SHEET, ["ASIN", "SKU Name", "Link"],
     "Kaise add karein: neeche khaali row me ASIN (column A) ya amazon.in product link (column C) paste karo, ek row me ek product. Link, naam aur price script khud bharega. Khaali rows skip hoti hain. OOS = out of stock.",
     AMAZON_SEED_ASINS.map(function (a) { return [a, "", "https://www.amazon.in/dp/" + a]; }));
-  runMarketSheet_(sh, "Amazon", fetchAmazonRow_);
+  runMarketSheet_(sh, "Amazon", fetchAmazonRow_, { fillGaps: true, stopAfterFails: 3 });
 }
 
 function amzAsin_(s) {
@@ -604,7 +617,9 @@ function setupSchedule() {
     if (h === "trackPrices" || h === "trackAmazon") ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger("trackPrices").timeBased().everyDays(1).atHour(7).create(); // Meesho + Flipkart
-  ScriptApp.newTrigger("trackAmazon").timeBased().everyDays(1).atHour(8).create(); // Amazon
+  [8, 12, 16, 20].forEach(function (h) {   // Amazon: din me 4 baar, har baar sirf khaali rows
+    ScriptApp.newTrigger("trackAmazon").timeBased().everyDays(1).atHour(h).create();
+  });
 }
 
 /* ---- manual run menu ---- */
