@@ -6,9 +6,16 @@
  * column aage (newest-first) insert hoti hai:
  *     price GHATE = light green, price BADHE = light red (vs pichhla run).
  *
- * MEESHO sheet: PID | SKU Name | Link | <dated prices...>
+ * MEESHO sheet:   PID | SKU Name | Link | <dated prices...>
  *   (price sabhi locations pe same hai, isliye ek hi price.)
+ * FLIPKART sheet: PID | SKU Name | Link | <dated prices...>
+ *   (nayi row: Link column me Flipkart product link paste karo; PID/naam
+ *    script khud bhar dega. Out of stock = "OOS".)
+ * AMAZON sheet:   ASIN | SKU Name | Link | <dated prices...>
+ *   (Link column me amazon.in product link ya ASIN paste karo.)
  *
+ * trackPrices = teeno sheets (daily trigger yahi chalata hai).
+ * Har sheet ka apna guard: fetch khaali aaye to woh sheet untouched.
  * SETUP: Run trackPrices (auth), phir Run setupSchedule (DAILY auto-run).
  ************************************************************************/
 
@@ -66,7 +73,7 @@ function fetchStoreCatalogs_(mask) {
 }
 
 /* ---- MEESHO: fetch all 4 locations, write price-only sheet ---- */
-function trackPrices() {
+function trackMeesho() {
   var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   var data = {}, order = [], report = [], allOk = true;
 
@@ -193,6 +200,327 @@ function testMarketplaces() {
   });
 }
 
+/* =====================================================================
+ * DAILY ENTRY POINT: teeno marketplaces, ek-ek karke. Har sheet alag
+ * try/catch me, taaki ek fail ho to baaki chalti rahein.
+ * ===================================================================== */
+function trackPrices() {
+  var jobs = [["Meesho", trackMeesho], ["Flipkart", trackFlipkart], ["Amazon", trackAmazon]];
+  for (var j = 0; j < jobs.length; j++) {
+    try { jobs[j][1](); }
+    catch (e) { Logger.log(jobs[j][0] + " ERROR: " + String(e).slice(0, 200)); }
+  }
+}
+
+var FLIPKART_SHEET = "Flipkart";
+var AMAZON_SHEET   = "Amazon";
+var MP_DATA_ROW    = 3;      // row 1 = header, row 2 = "kaise add karein" note
+var MP_GAP_MS      = 2500;   // har request ke beech gap (block se bachne ke liye)
+var BROWSER_UA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+
+// Pehli baar Flipkart sheet in 24 variants se banegi (15-Dec-2026 list).
+var FLIPKART_SEED = [
+  ["DPRHM8WQYRPSG6CZ", "Jr.Sr. Baby Pant New Born - 40 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pant-diapers-new-born/p/itm7713852cc2b63?pid=DPRHM8WQYRPSG6CZ"],
+  ["DPRHP2URFPEG4QKD", "Jr.Sr. Baby Pant S - 38 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pack-1-pant-diapers-s/p/itma51a625dea89a?pid=DPRHP2URFPEG4QKD"],
+  ["DPRHFPTHMYFKDUJS", "Jr.Sr. Baby Pant S - 40 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pack-1-pant-diapers-s/p/itm8dfb68b6f99f6?pid=DPRHFPTHMYFKDUJS"],
+  ["DPRGTHKKSFP2J7AR", "Jr.Sr. Baby Pant S - 76 pcs", "https://www.flipkart.com/jr-sr-advanced-leak-protection-pant-diapers-s/p/itma80bb497a46b5?pid=DPRGTHKKSFP2J7AR"],
+  ["DPRGTHMXRHGV7NWM", "Jr.Sr. Baby Pant S - 152 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pant-diapers-s/p/itma87b729584be3?pid=DPRGTHMXRHGV7NWM"],
+  ["DPRHFPZJTXHCCRZK", "Jr.Sr. Baby Pant M - 36 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pack-1-pant-diapers-m/p/itmf751ae4767cd4?pid=DPRHFPZJTXHCCRZK"],
+  ["DPRGTHKJRZXYT5QT", "Jr.Sr. Baby Pant M - 70 pcs", "https://www.flipkart.com/jr-sr-advanced-leak-protection-pant-diapers-m/p/itm1c0d9a9279ccc?pid=DPRGTHKJRZXYT5QT"],
+  ["DPRGTHKKN23MZQZN", "Jr.Sr. Baby Pant M - 140 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pant-diapers-m/p/itm7eb694f390ca4?pid=DPRGTHKKN23MZQZN"],
+  ["DPRHP2URG6ZBZXNT", "Jr.Sr. Baby Pant L - 28 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pack-1-pant-diapers-l/p/itmea66acf800090?pid=DPRHP2URG6ZBZXNT"],
+  ["DPRHMJSH7UTR3TYE", "Jr.Sr. Baby Pant L - 32 pcs (Super Soft & Breathable)", "https://www.flipkart.com/jr-sr-baby-diaper-pants-super-soft-breathable-comfort-upto-12-hrs-protection-pant-diapers-l/p/itm8f39cf62dbb19?pid=DPRHMJSH7UTR3TYE"],
+  ["DPRGTHKJHZWY8VQP", "Jr.Sr. Baby Pant L - 60 pcs", "https://www.flipkart.com/jr-sr-advanced-leak-protection-pant-diapers-l/p/itm3025ff6dc2cd7?pid=DPRGTHKJHZWY8VQP"],
+  ["DPRGTHKJFWYUXZY3", "Jr.Sr. Baby Pant L - 120 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pant-diapers-l/p/itm0629cf2de043d?pid=DPRGTHKJFWYUXZY3"],
+  ["DPRHP2URHHBKM9JY", "Jr.Sr. Baby Pant XL - 22 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pack-1-pant-diapers-xl/p/itme84d26569c1e4?pid=DPRHP2URHHBKM9JY"],
+  ["DPRGTHKHGHQDAXZD", "Jr.Sr. Baby Pant XL - 52 pcs", "https://www.flipkart.com/jr-sr-advanced-leak-protection-pant-diapers-xl/p/itm8f0957aee9a1d?pid=DPRGTHKHGHQDAXZD"],
+  ["DPRGTHKJZGNMZEH2", "Jr.Sr. Baby Pant XL - 104 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pack-2-pant-diapers-xl/p/itm41e15174b12cd?pid=DPRGTHKJZGNMZEH2"],
+  ["DPRHP2UR6BBENZFU", "Jr.Sr. Baby Pant XXL - 17 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pack-1-pant-diapers-xxl/p/itm9caffa5ca2b12?pid=DPRHP2UR6BBENZFU"],
+  ["DPRGYRYHCW7D8PJ4", "Jr.Sr. Baby Pant XXL - 42 pcs", "https://www.flipkart.com/jr-sr-advanced-leak-protection-pant-diapers-xxl/p/itm017e75900897c?pid=DPRGYRYHCW7D8PJ4"],
+  ["DPRGYRYHH2CKH7GP", "Jr.Sr. Baby Pant XXL - 84 pcs", "https://www.flipkart.com/jr-sr-baby-diaper-pants-advanced-leak-protection-soft-comfortable-pant-diapers-xxl/p/itm145e5550fb969?pid=DPRGYRYHH2CKH7GP"],
+  ["DPRGTSEFFHWJ4KNZ", "Jr.Sr. Adult Pant M - 10 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-61-102-cm-24-40-pack-1-adult-diapers-m/p/itm3b0e71b0fea74?pid=DPRGTSEFFHWJ4KNZ"],
+  ["DPRGTSFA3ZSTPGFH", "Jr.Sr. Adult Pant M - 20 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-61-102-cm-24-40-pack-2-adult-diapers-m/p/itmbbcbe4289970d?pid=DPRGTSFA3ZSTPGFH"],
+  ["DPRGTSEB55ZKMA68", "Jr.Sr. Adult Pant L - 20 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-76-127-cm-30-50-pack-2-adult-diapers-l/p/itm507266a9def27?pid=DPRGTSEB55ZKMA68"],
+  ["DPRGTSEUMFY7DMF8", "Jr.Sr. Adult Pant L - 60 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-76-127-cm-30-50-pack-6-adult-diapers-l/p/itmfba608fa0bb73?pid=DPRGTSEUMFY7DMF8"],
+  ["DPRGTSDWTYBGXNAT", "Jr.Sr. Adult Pant XL - 10 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-86-150-cm-34-59-pack-1-adult-diapers-xl/p/itm044de4b6c351d?pid=DPRGTSDWTYBGXNAT"],
+  ["DPRGTSE7QWV8ZYFR", "Jr.Sr. Adult Pant XL - 20 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-86-150-cm-34-59-pack-2-adult-diapers-xl/p/itm1f53eb0bc426a?pid=DPRGTSE7QWV8ZYFR"]
+];
+
+/* ---------------- shared helpers (Flipkart + Amazon) ---------------- */
+
+function fetchHtml_(url, opts) {
+  opts = opts || {};
+  var tries = opts.tries || 3;
+  for (var a = 0; a < tries; a++) {
+    try {
+      var res = UrlFetchApp.fetch(url, {
+        muteHttpExceptions: true, followRedirects: true,
+        headers: { "user-agent": BROWSER_UA, "accept": "text/html,application/xhtml+xml",
+                   "accept-language": "en-IN,en;q=0.9" }
+      });
+      var code = res.getResponseCode(), t = res.getContentText();
+      if (code === 200 && t.length > 3000) return { code: code, html: t };
+      Logger.log("  fetch " + code + " len=" + t.length + " try " + (a + 1));
+    } catch (e) { Logger.log("  fetch error try " + (a + 1) + ": " + String(e).slice(0, 80)); }
+    Utilities.sleep(4000 * (a + 1));
+  }
+  return null;
+}
+
+function decodeHtml_(s) {
+  return String(s || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function toNum_(s) {
+  var n = Number(String(s).replace(/[,\s₹]/g, ""));
+  return isNaN(n) || n <= 0 ? null : n;
+}
+
+// all JSON-LD blocks of a page, flattened (arrays + @graph)
+function jsonLd_(html) {
+  var out = [], re = /<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi, m;
+  while ((m = re.exec(html)) !== null) {
+    try {
+      var j = JSON.parse(m[1]);
+      var stack = [j];
+      while (stack.length) {
+        var x = stack.pop();
+        if (Array.isArray(x)) { x.forEach(function (y) { stack.push(y); }); continue; }
+        if (x && typeof x === "object") { out.push(x); if (x["@graph"]) stack.push(x["@graph"]); }
+      }
+    } catch (e) {}
+  }
+  return out;
+}
+
+/* Sheet banao / kholo: header + note row. Existing sheet ko haath nahi lagata. */
+function ensureMarketSheet_(ss, name, headers, note, seed) {
+  var sh = ss.getSheetByName(name);
+  if (sh) return sh;
+  sh = ss.insertSheet(name);
+  sh.getRange(1, 1, 1, 3).setValues([headers])
+    .setFontWeight("bold").setBackground("#263238").setFontColor("#ffffff");
+  sh.getRange(2, 1, 1, 3).merge().setValue(note)
+    .setFontStyle("italic").setFontColor("#455a64").setBackground("#fff8e1").setWrap(true);
+  sh.setFrozenRows(2);
+  sh.setFrozenColumns(3);
+  sh.setColumnWidth(1, 150); sh.setColumnWidth(2, 320); sh.setColumnWidth(3, 260);
+  if (seed && seed.length) sh.getRange(MP_DATA_ROW, 1, seed.length, 3).setValues(seed);
+  SpreadsheetApp.flush();
+  return sh;
+}
+
+/* Rows padho (row 3 se), har row ke liye fetchFn chalao, phir dated column likho.
+ * fetchFn(row) -> {key, name, link, price}  ; price = number | "OOS" | null(fail)
+ * Guard: ek bhi row ka result na aaye (sab fail) to sheet untouched. */
+function runMarketSheet_(sh, label, fetchFn) {
+  var last = sh.getLastRow();
+  if (last < MP_DATA_ROW) { Logger.log(label + ": koi row nahi, skip."); return; }
+  var n = last - MP_DATA_ROW + 1;
+  var vals = sh.getRange(MP_DATA_ROW, 1, n, 3).getValues();
+  var results = [], ok = 0, tried = 0, oos = 0;
+
+  for (var i = 0; i < n; i++) {
+    var row = { key: String(vals[i][0] || "").trim(), name: String(vals[i][1] || "").trim(),
+                link: String(vals[i][2] || "").trim() };
+    if (!row.key && !row.link) { results.push(null); continue; }   // khaali row: skip
+    if (tried > 0) Utilities.sleep(MP_GAP_MS);
+    tried++;
+    var r = null;
+    try { r = fetchFn(row); } catch (e) { Logger.log("  row " + (MP_DATA_ROW + i) + " error " + String(e).slice(0, 80)); }
+    if (r && r.price != null) { ok++; if (r.price === "OOS") oos++; }
+    results.push(r || { key: row.key, name: row.name, link: row.link, price: null });
+    Logger.log("  " + label + " r" + (MP_DATA_ROW + i) + " " + (r ? r.key : row.key) + " -> " + (r ? r.price : "FAIL"));
+  }
+
+  Logger.log(label + " fetched: rows=" + tried + " ok=" + ok + " oos=" + oos + " failed=" + (tried - ok));
+  if (tried === 0) return;
+  if (ok === 0) { Logger.log("ABORT: " + label + " fetch khaali (block?). Sheet unchanged."); return; }
+
+  // static columns: PID/ASIN, naam, clean link bharo (sirf jahan mila)
+  var stat = vals.map(function (v, i) {
+    var r = results[i];
+    if (!r) return v;
+    return [r.key || v[0], v[1] || r.name || "", r.link || v[2]];
+  });
+  sh.getRange(MP_DATA_ROW, 1, n, 3).setValues(stat);
+
+  // dated price column at D (newest first). Same din dobara chale to D overwrite.
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "dd-MMM");
+  var head = sh.getLastColumn() >= 4 ? String(sh.getRange(1, 4).getDisplayValue()) : "";
+  if (head !== today) sh.insertColumnBefore(4);
+  sh.getRange(1, 4).setNumberFormat("@").setValue(today)
+    .setFontWeight("bold").setBackground("#1b5e20").setFontColor("#ffffff");
+  sh.getRange(2, 4).setValue("").setBackground(null);
+
+  var prices = results.map(function (r) { return [r && r.price != null ? r.price : ""]; });
+  sh.getRange(MP_DATA_ROW, 4, n, 1).setValues(prices).setFontWeight("normal").setFontColor(null);
+
+  var prev = sh.getLastColumn() >= 5 ? sh.getRange(MP_DATA_ROW, 5, n, 1).getValues() : null;
+  var bg = [], fc = [];
+  for (var k = 0; k < n; k++) {
+    var a = prices[k][0], b = prev ? prev[k][0] : "", col = null;
+    if (typeof a === "number" && typeof b === "number") {
+      if (a > b) col = "#ffcdd2";        // price UP   -> light red
+      else if (a < b) col = "#c8e6c9";   // price DOWN -> light green
+    }
+    bg.push([col]);
+    fc.push([a === "OOS" ? "#b71c1c" : null]);
+  }
+  sh.getRange(MP_DATA_ROW, 4, n, 1).setBackgrounds(bg).setFontColors(fc);
+  SpreadsheetApp.flush();
+}
+
+/* ============================ FLIPKART ============================ */
+
+function trackFlipkart() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sh = ensureMarketSheet_(ss, FLIPKART_SHEET, ["PID", "SKU Name", "Link"],
+    "Naya product add karna ho: neeche khaali row me sirf Link column (C) me Flipkart product link paste karo. PID aur naam script khud bhar dega. OOS = out of stock.",
+    FLIPKART_SEED);
+  runMarketSheet_(sh, "Flipkart", fetchFlipkartRow_);
+}
+
+function fkPid_(link) {
+  var m = String(link).match(/[?&]pid=([A-Z0-9]{10,20})/i);
+  return m ? m[1].toUpperCase() : "";
+}
+
+function fkCleanLink_(link, pid) {
+  var m = String(link).match(/^(https?:\/\/(?:www\.|dl\.)?flipkart\.com\/[^?#]+)/i);
+  if (m && pid) return m[1].replace("//dl.", "//www.") + "?pid=" + pid;
+  if (pid) return "https://www.flipkart.com/product/p/itm?pid=" + pid;
+  return link;
+}
+
+function fetchFlipkartRow_(row) {
+  var pid = fkPid_(row.link) || row.key.toUpperCase();
+  if (!pid) return null;
+  var link = fkCleanLink_(row.link, pid);
+  var got = fetchHtml_(link);
+  if (!got) return { key: pid, name: row.name, link: link, price: null };
+  var p = parseFlipkart_(got.html, pid);
+  return { key: pid, name: p.name, link: link, price: p.oos ? "OOS" : p.price };
+}
+
+function parseFlipkart_(html, pid) {
+  var out = { price: null, oos: false, name: "", via: "" };
+  // 1) JSON-LD Product (sirf main product ka hota hai)
+  var ld = jsonLd_(html);
+  for (var i = 0; i < ld.length; i++) {
+    var t = ld[i]["@type"];
+    if (t === "Product" || (Array.isArray(t) && t.indexOf("Product") >= 0)) {
+      out.name = out.name || decodeHtml_(ld[i].name);
+      var of = ld[i].offers; if (Array.isArray(of)) of = of[0];
+      if (of) {
+        var pr = toNum_(of.price || of.lowPrice);
+        if (pr && out.price == null) { out.price = pr; out.via = "ld"; }
+        if (/OutOfStock|SoldOut|Discontinued/i.test(String(of.availability || ""))) out.oos = true;
+      }
+    }
+  }
+  // 2) page state JSON (finalPrice / fsp) — fallback
+  if (out.price == null) {
+    var m = html.match(/"finalPrice"\s*:\s*\{[^{}]*?"value"\s*:\s*(\d+(?:\.\d+)?)/) ||
+            html.match(/"fsp"\s*:\s*(\d+(?:\.\d+)?)/);
+    if (m) { out.price = toNum_(m[1]); out.via = "state"; }
+  }
+  // 3) stock text (main product block)
+  if (!out.oos && /(Currently Unavailable|Sold Out|This item is currently out of stock)/i.test(html)) out.oos = true;
+  if (!out.name) {
+    var tm = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || html.match(/<title>([\s\S]*?)<\/title>/i);
+    if (tm) out.name = decodeHtml_(tm[1].replace(/<[^>]+>/g, "")).replace(/\s*(Price in India|- Buy|\| Flipkart)[\s\S]*$/i, "");
+  }
+  return out;
+}
+
+/* ============================= AMAZON ============================= */
+
+function trackAmazon() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sh = ensureMarketSheet_(ss, AMAZON_SHEET, ["ASIN", "SKU Name", "Link"],
+    "Kaise add karein: row 3 se neeche, Link column (C) me amazon.in product link (ya sirf ASIN, jaise B0CJNRTQH3) paste karo, ek row me ek product. ASIN, naam aur price script khud bharega. Khaali rows skip hoti hain. OOS = out of stock.",
+    null);
+  runMarketSheet_(sh, "Amazon", fetchAmazonRow_);
+}
+
+function amzAsin_(s) {
+  s = String(s || "").trim();
+  if (/^[A-Z0-9]{10}$/i.test(s)) return s.toUpperCase();
+  var m = s.match(/\/(?:dp|gp\/product|gp\/aw\/d|product|d)\/([A-Z0-9]{10})(?:[/?#]|$)/i) ||
+          s.match(/[?&]asin=([A-Z0-9]{10})/i);
+  return m ? m[1].toUpperCase() : "";
+}
+
+// amzn.in / amzn.to short link -> asli link (redirect header se)
+function amzResolveShort_(link) {
+  if (!/^https?:\/\/(amzn\.(in|to|eu)|a\.co)\//i.test(link)) return link;
+  for (var hop = 0; hop < 4; hop++) {
+    try {
+      var res = UrlFetchApp.fetch(link, { followRedirects: false, muteHttpExceptions: true,
+        headers: { "user-agent": BROWSER_UA } });
+      var loc = res.getHeaders()["Location"] || res.getHeaders()["location"];
+      if (!loc) return link;
+      link = loc;
+      if (amzAsin_(link)) return link;
+    } catch (e) { return link; }
+  }
+  return link;
+}
+
+function fetchAmazonRow_(row) {
+  var src = row.link || row.key;
+  var asin = amzAsin_(src) || amzAsin_(amzResolveShort_(src)) || amzAsin_(row.key);
+  if (!asin) { Logger.log("  Amazon: ASIN nahi mila -> " + String(src).slice(0, 60)); return null; }
+  var link = "https://www.amazon.in/dp/" + asin;
+  var got = fetchHtml_(link);
+  if (!got) return { key: asin, name: row.name, link: link, price: null };
+  var p = parseAmazon_(got.html);
+  if (p.captcha) { Logger.log("  Amazon captcha page for " + asin); return { key: asin, name: row.name, link: link, price: null }; }
+  return { key: asin, name: p.name, link: link, price: p.oos ? "OOS" : p.price };
+}
+
+function parseAmazon_(html) {
+  var out = { price: null, oos: false, name: "", captcha: false };
+  if (/validateCaptcha|Type the characters you see in this image/i.test(html)) { out.captcha = true; return out; }
+  var t = html.match(/id="productTitle"[^>]*>([\s\S]*?)<\/span>/i);
+  if (t) out.name = decodeHtml_(t[1]);
+  // main buy-box price: corePrice block ke andar pehla a-price-whole
+  var anchors = ["corePriceDisplay_desktop_feature_div", "corePrice_feature_div", "corePrice_desktop", "apex_desktop"];
+  for (var i = 0; i < anchors.length && out.price == null; i++) {
+    var at = html.indexOf('id="' + anchors[i] + '"');
+    if (at < 0) continue;
+    var seg = html.substr(at, 15000);
+    var m = seg.match(/class="a-price-whole">([\d,]+)/) || seg.match(/class="a-offscreen">\s*₹\s*([\d,]+(?:\.\d+)?)/);
+    if (m) out.price = toNum_(m[1]);
+  }
+  if (out.price == null) {
+    var m2 = html.match(/"priceAmount"\s*:\s*(\d+(?:\.\d+)?)/);
+    if (m2) out.price = toNum_(m2[1]);
+  }
+  var av = html.indexOf('id="availability"');
+  var avSeg = av >= 0 ? html.substr(av, 1500) : "";
+  if (/Currently unavailable|out of stock/i.test(avSeg) || html.indexOf('id="outOfStock"') >= 0) out.oos = true;
+  return out;
+}
+
+/* ---- PARSE TEST (sheet ko nahi chhedta): pehle kuch Flipkart rows ---- */
+function testFlipkartParse() {
+  var picks = [0, 3, 9, 18];
+  picks.forEach(function (ix, k) {
+    if (k) Utilities.sleep(MP_GAP_MS);
+    var s = FLIPKART_SEED[ix];
+    var got = fetchHtml_(s[2], { tries: 2 });
+    if (!got) { Logger.log(s[0] + " FETCH FAIL"); return; }
+    var p = parseFlipkart_(got.html, s[0]);
+    var fin = (got.html.match(/"finalPrice"\s*:\s*\{[^{}]*?"value"\s*:\s*(\d+)/) || [])[1];
+    var fsp = (got.html.match(/"fsp"\s*:\s*(\d+)/) || [])[1];
+    Logger.log(s[0] + " len=" + got.html.length + " price=" + p.price + " via=" + p.via + " oos=" + p.oos +
+      " | ldCount=" + jsonLd_(got.html).length + " finalPrice1=" + fin + " fsp1=" + fsp + " | name=" + p.name.slice(0, 70));
+  });
+}
+
 /* ---- schedule: DAILY auto-run ---- */
 function setupSchedule() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
@@ -204,7 +532,10 @@ function setupSchedule() {
 /* ---- manual run menu ---- */
 function onOpen() {
   SpreadsheetApp.getUi().createMenu("Jr.Sr. Tracker")
-    .addItem("Run now", "trackPrices")
+    .addItem("Run now (all 3 sheets)", "trackPrices")
+    .addItem("Run Meesho only", "trackMeesho")
+    .addItem("Run Flipkart only", "trackFlipkart")
+    .addItem("Run Amazon only", "trackAmazon")
     .addItem("Setup auto-run (daily)", "setupSchedule")
     .addToUi();
 }
