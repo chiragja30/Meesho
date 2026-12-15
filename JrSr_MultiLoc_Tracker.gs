@@ -14,7 +14,7 @@
  * AMAZON sheet:   ASIN | SKU Name | Link | <dated prices...>
  *   (Link column me amazon.in product link ya ASIN paste karo.)
  *
- * trackPrices = teeno sheets (daily trigger yahi chalata hai).
+ * Daily: trackPrices (Meesho + Flipkart) 7 AM, trackAmazon 8 AM.
  * Har sheet ka apna guard: fetch khaali aaye to woh sheet untouched.
  * SETUP: Run trackPrices (auth), phir Run setupSchedule (DAILY auto-run).
  ************************************************************************/
@@ -201,11 +201,13 @@ function testMarketplaces() {
 }
 
 /* =====================================================================
- * DAILY ENTRY POINT: teeno marketplaces, ek-ek karke. Har sheet alag
- * try/catch me, taaki ek fail ho to baaki chalti rahein.
+ * DAILY ENTRY POINTS (Google ka 6-min limit dekhte hue do triggers):
+ *   trackPrices  -> Meesho + Flipkart   (roz ~7 AM)
+ *   trackAmazon  -> Amazon (47+ ASINs)  (roz ~8 AM)
+ * Har sheet alag try/catch me, taaki ek fail ho to baaki chalti rahein.
  * ===================================================================== */
 function trackPrices() {
-  var jobs = [["Meesho", trackMeesho], ["Flipkart", trackFlipkart], ["Amazon", trackAmazon]];
+  var jobs = [["Meesho", trackMeesho], ["Flipkart", trackFlipkart]];
   for (var j = 0; j < jobs.length; j++) {
     try { jobs[j][1](); }
     catch (e) { Logger.log(jobs[j][0] + " ERROR: " + String(e).slice(0, 200)); }
@@ -216,6 +218,7 @@ var FLIPKART_SHEET = "Flipkart";
 var AMAZON_SHEET   = "Amazon";
 var MP_DATA_ROW    = 3;      // row 1 = header, row 2 = "kaise add karein" note
 var MP_GAP_MS      = 2500;   // har request ke beech gap (block se bachne ke liye)
+var MP_BUDGET_MS   = 5 * 60 * 1000; // 5 min ke baad naye fetch band (6-min limit se pehle likh do)
 var BROWSER_UA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
 // Pehli baar Flipkart sheet in 24 variants se banegi (15-Dec-2026 list).
@@ -244,6 +247,57 @@ var FLIPKART_SEED = [
   ["DPRGTSEUMFY7DMF8", "Jr.Sr. Adult Pant L - 60 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-76-127-cm-30-50-pack-6-adult-diapers-l/p/itmfba608fa0bb73?pid=DPRGTSEUMFY7DMF8"],
   ["DPRGTSDWTYBGXNAT", "Jr.Sr. Adult Pant XL - 10 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-86-150-cm-34-59-pack-1-adult-diapers-xl/p/itm044de4b6c351d?pid=DPRGTSDWTYBGXNAT"],
   ["DPRGTSE7QWV8ZYFR", "Jr.Sr. Adult Pant XL - 20 pcs", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-86-150-cm-34-59-pack-2-adult-diapers-xl/p/itm1f53eb0bc426a?pid=DPRGTSE7QWV8ZYFR"]
+];
+
+// Pehli baar Amazon sheet in 47 ASINs se banegi (Chirag ki list, 15-Dec-2026).
+var AMAZON_SEED_ASINS = [
+  "B0GM15C8ZJ",
+  "B0GM114RXG",
+  "B0D4YVWFN1",
+  "B0G5P8QRD5",
+  "B0CJNRTQH3",
+  "B0GLZTZMVM",
+  "B0GM1BKTZ7",
+  "B0CX5KDR9B",
+  "B0D4YT3BN8",
+  "B0G5PLNYR5",
+  "B0CJNSKB3G",
+  "B0GM15HBN7",
+  "B0CJVDBNRH",
+  "B0CX5LDTT6",
+  "B0D4YVR9GF",
+  "B0G5P4Y4CC",
+  "B0CJNRPD6B",
+  "B0F4RB76HP",
+  "B0GM11561M",
+  "B0CJVD5DMB",
+  "B0CX5JZ8KD",
+  "B0D4R7494Q",
+  "B0G5PTKWQS",
+  "B0CJNPSBDM",
+  "B0D5446LLB",
+  "B0CX8MX5VQ",
+  "B0CVN91TR9",
+  "B0CVN8L11L",
+  "B0FR958R6K",
+  "B0FR94BRZV",
+  "B0FR8VR62J",
+  "B0FR92WMG2",
+  "B0FR94NSC1",
+  "B0CKBRPPMP",
+  "B0CKBR3CHQ",
+  "B0H1H8KWPP",
+  "B0H1H9L8M4",
+  "B0H1HCRZHF",
+  "B0H1H61D34",
+  "B0F54312G2",
+  "B0F544LZJK",
+  "B0F541WJGT",
+  "B0F5453NCW",
+  "B0F543QMCF",
+  "B0F547L1GK",
+  "B0F544TRW7",
+  "B0F543649T"
 ];
 
 /* ---------------- shared helpers (Flipkart + Amazon) ---------------- */
@@ -319,12 +373,18 @@ function runMarketSheet_(sh, label, fetchFn) {
   if (last < MP_DATA_ROW) { Logger.log(label + ": koi row nahi, skip."); return; }
   var n = last - MP_DATA_ROW + 1;
   var vals = sh.getRange(MP_DATA_ROW, 1, n, 3).getValues();
-  var results = [], ok = 0, tried = 0, oos = 0;
+  var results = [], ok = 0, tried = 0, oos = 0, t0 = Date.now(), outOfTime = false;
 
   for (var i = 0; i < n; i++) {
     var row = { key: String(vals[i][0] || "").trim(), name: String(vals[i][1] || "").trim(),
                 link: String(vals[i][2] || "").trim() };
     if (!row.key && !row.link) { results.push(null); continue; }   // khaali row: skip
+    if (Date.now() - t0 > MP_BUDGET_MS) {           // time khatam: baaki rows blank, data safe
+      if (!outOfTime) Logger.log(label + ": time budget khatam, baaki rows skip.");
+      outOfTime = true;
+      results.push({ key: row.key, name: row.name, link: row.link, price: null });
+      continue;
+    }
     if (tried > 0) Utilities.sleep(MP_GAP_MS);
     tried++;
     var r = null;
@@ -440,8 +500,8 @@ function parseFlipkart_(html, pid) {
 function trackAmazon() {
   var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   var sh = ensureMarketSheet_(ss, AMAZON_SHEET, ["ASIN", "SKU Name", "Link"],
-    "Kaise add karein: row 3 se neeche, Link column (C) me amazon.in product link (ya sirf ASIN, jaise B0CJNRTQH3) paste karo, ek row me ek product. ASIN, naam aur price script khud bharega. Khaali rows skip hoti hain. OOS = out of stock.",
-    null);
+    "Kaise add karein: neeche khaali row me ASIN (column A) ya amazon.in product link (column C) paste karo, ek row me ek product. Link, naam aur price script khud bharega. Khaali rows skip hoti hain. OOS = out of stock.",
+    AMAZON_SEED_ASINS.map(function (a) { return [a, "", "https://www.amazon.in/dp/" + a]; }));
   runMarketSheet_(sh, "Amazon", fetchAmazonRow_);
 }
 
@@ -524,15 +584,17 @@ function testFlipkartParse() {
 /* ---- schedule: DAILY auto-run ---- */
 function setupSchedule() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === "trackPrices") ScriptApp.deleteTrigger(t);
+    var h = t.getHandlerFunction();
+    if (h === "trackPrices" || h === "trackAmazon") ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger("trackPrices").timeBased().everyDays(1).atHour(7).create();
+  ScriptApp.newTrigger("trackPrices").timeBased().everyDays(1).atHour(7).create(); // Meesho + Flipkart
+  ScriptApp.newTrigger("trackAmazon").timeBased().everyDays(1).atHour(8).create(); // Amazon
 }
 
 /* ---- manual run menu ---- */
 function onOpen() {
   SpreadsheetApp.getUi().createMenu("Jr.Sr. Tracker")
-    .addItem("Run now (all 3 sheets)", "trackPrices")
+    .addItem("Run now (Meesho + Flipkart)", "trackPrices")
     .addItem("Run Meesho only", "trackMeesho")
     .addItem("Run Flipkart only", "trackFlipkart")
     .addItem("Run Amazon only", "trackAmazon")
