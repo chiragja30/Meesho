@@ -103,21 +103,25 @@ function writeLive_(ss, data, order) {
 
   var hdr = ["PID", "SKU Name", "Category", "Variants"];
   for (var s = 0; s < STORES.length; s++) hdr.push(STORES[s].name + " ₹", STORES[s].name + " Stock");
-  hdr.push("Min ₹", "Cheapest At", "MP OOS, live elsewhere?", "Link");
+  hdr.push("Min ₹", "Cheapest At", "Price Across Locations", "MP OOS, live elsewhere?", "Link");
 
   var rows = [hdr];
   for (var i = 0; i < order.length; i++) {
     var pid = order[i], d = data[pid];
     var row = [pid, d.name, d.cat, d.nd];
-    var min = null, minAt = "", anySlug = "", mpSlug = "";
-    var liveStores = 0, mpLive = false;
+    var min = null, max = null, minAt = "", anySlug = "", mpSlug = "";
+    var liveStores = 0, mpLive = false, livePrices = [];
     for (var s = 0; s < STORES.length; s++) {
       var stn = STORES[s].name, e = d.stores[stn];
       if (e) {
         row.push(e.price, "✓");
         liveStores++;
         if (stn === "MP") mpLive = true;
-        if (e.price != null && (min === null || e.price < min)) { min = e.price; minAt = stn; }
+        if (e.price != null) {
+          livePrices.push(e.price);
+          if (min === null || e.price < min) { min = e.price; minAt = stn; }
+          if (max === null || e.price > max) { max = e.price; }
+        }
         if (!anySlug) anySlug = e.slug;
         if (stn === "MP") mpSlug = e.slug;
       } else {
@@ -125,6 +129,10 @@ function writeLive_(ss, data, order) {
       }
     }
     row.push(min === null ? "" : min, minAt);
+    // Price Across Locations: Same vs Varies
+    var spread = "";
+    if (livePrices.length > 0) spread = (min === max) ? ("Same ₹" + min) : ("Varies ₹" + min + "–₹" + max);
+    row.push(spread);
     row.push((!mpLive && liveStores > 0) ? "YES" : "");
     var slug = mpSlug || anySlug;
     row.push(slug ? (PDP_BASE + slug) : "");
@@ -151,6 +159,10 @@ function writeLive_(ss, data, order) {
     var fRng = sh.getRange(2, flagCol, nR, 1), fv = fRng.getValues(), fb = [];
     for (var r = 0; r < fv.length; r++) fb.push([fv[r][0] === "YES" ? "#fff176" : null]);
     fRng.setBackgrounds(fb);
+    var spreadCol = hdr.indexOf("Price Across Locations") + 1;
+    var spRng = sh.getRange(2, spreadCol, nR, 1), sv = spRng.getValues(), sb = [];
+    for (var r = 0; r < sv.length; r++) sb.push([String(sv[r][0]).indexOf("Varies") === 0 ? "#ffe0b2" : null]);
+    spRng.setBackgrounds(sb);
   }
   for (var col = 1; col <= hdr.length; col++) sh.autoResizeColumn(col);
 
