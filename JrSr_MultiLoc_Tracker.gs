@@ -29,7 +29,7 @@ var STORES = [
 var FEED_URL = "https://www.meesho.com/api/v1/meri-shop/feed";
 var PDP_BASE = "https://www.meesho.com/s/p/"; // + base36(pid)
 
-/* ---- feed fetch (paginated) for one store ---- */
+/* ---- feed fetch (paginated) for one store; retries on non-200 ---- */
 function fetchStoreCatalogs_(mask) {
   var cats = [], offset = 0, seen = {};
   for (var guard = 0; guard < 40; guard++) {
@@ -38,7 +38,7 @@ function fetchStoreCatalogs_(mask) {
       featured_collection_type: null,
       filter: { selected_filter_ids: [], type: "shop", sort_option: null, session_state: null }
     };
-    var res = UrlFetchApp.fetch(FEED_URL, {
+    var opts = {
       method: "post", contentType: "application/json",
       payload: JSON.stringify(payload), muteHttpExceptions: true,
       headers: {
@@ -47,16 +47,23 @@ function fetchStoreCatalogs_(mask) {
         "referer": "https://www.meesho.com/",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
       }
-    });
-    if (res.getResponseCode() !== 200) break;
+    };
+    var code = 0, body = "";
+    for (var attempt = 0; attempt < 4; attempt++) {
+      var res = UrlFetchApp.fetch(FEED_URL, opts);
+      code = res.getResponseCode();
+      if (code === 200) { body = res.getContentText(); break; }
+      Utilities.sleep(1200 * (attempt + 1)); // backoff on block/rate-limit
+    }
+    if (code !== 200) break;
     var page = [];
-    try { page = (JSON.parse(res.getContentText()).catalogs) || []; } catch (e) { break; }
+    try { page = (JSON.parse(body).catalogs) || []; } catch (e) { break; }
     if (!page.length) break;
     for (var i = 0; i < page.length; i++) {
       if (!seen[page[i].id]) { seen[page[i].id] = 1; cats.push(page[i]); }
     }
     offset += 20;
-    Utilities.sleep(150);
+    Utilities.sleep(400);
   }
   return cats;
 }
@@ -67,9 +74,12 @@ function trackPrices() {
   var data = {};   // pid -> { name, cat, nd, stores:{ STORE:{price,mrp} } }
   var order = [];
 
+  var report = [], allOk = true;
   for (var s = 0; s < STORES.length; s++) {
     var st = STORES[s];
     var cats = fetchStoreCatalogs_(st.mask);
+    report.push(st.name + "=" + cats.length);
+    if (cats.length === 0) allOk = false;   // store fetch failed / blocked
     for (var c = 0; c < cats.length; c++) {
       var cat = cats[c];
       var pids = (cat.product_images || []).map(function (x) { return x.id; })
@@ -85,6 +95,15 @@ function trackPrices() {
         data[pid].stores[st.name] = { price: cat.min_product_price, mrp: cat.original_price };
       }
     }
+  }
+
+  Logger.log("Fetched " + report.join(" | ") + " | uniquePIDs=" + order.length);
+
+  // SAFETY: if any store returned 0 (rate-limited/blocked) or nothing at all,
+  // do NOT touch the sheet — keep last good data instead of wiping it.
+  if (!allOk || order.length === 0) {
+    Logger.log("ABORT: incomplete fetch (likely Meesho rate-limit). Sheet left unchanged.");
+    return;
   }
 
   writeSheet_(ss, data, order);
