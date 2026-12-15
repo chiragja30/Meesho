@@ -92,7 +92,8 @@ function trackPrices() {
 
 /* ---- single sheet: static block (refresh) + dated price column (history) ---- */
 function writeSheet_(ss, data, order) {
-  var STATIC = 5 + STORES.length * 2 + 4; // PID,Name,Cat,Variants,Link + (₹,Stk)*n + Min,CheapestAt,PriceAcross,Flag
+  // PID,Name,Category,Variants,Price,Link + Stk*n + "Live At" + Flag
+  var STATIC = 6 + STORES.length + 2;
 
   var sh = ss.getSheetByName(SHEET_NAME);
   if (!sh) {
@@ -101,25 +102,32 @@ function writeSheet_(ss, data, order) {
     else sh = ss.insertSheet(SHEET_NAME);
   }
 
-  // header (first time)
-  var hdr = ["PID", "SKU Name", "Category", "Variants", "Link"];
-  for (var s = 0; s < STORES.length; s++) hdr.push(STORES[s].name + " ₹", STORES[s].name + " Stk");
-  hdr.push("Min ₹", "Cheapest At", "Price Across Locations", "MP OOS, live elsewhere?");
-  if (sh.getLastRow() < 1) {
+  var hdr = ["PID", "SKU Name", "Category", "Variants", "Price ₹", "Link"];
+  for (var s = 0; s < STORES.length; s++) hdr.push(STORES[s].name + " Stk");
+  hdr.push("Live At", "MP OOS, live elsewhere?");
+
+  // reset sheet if header/layout changed (or first time)
+  var needReset = true;
+  if (sh.getLastRow() >= 1) {
+    var cur = sh.getRange(1, 1, 1, STATIC).getValues()[0];
+    needReset = (cur[0] !== "PID" || cur[4] !== "Price ₹" || cur[STATIC - 1] !== "MP OOS, live elsewhere?");
+  }
+  if (needReset) {
+    sh.clear();
     sh.getRange(1, 1, 1, STATIC).setValues([hdr])
       .setFontWeight("bold").setBackground("#263238").setFontColor("#ffffff");
     sh.setFrozenRows(1);
     sh.setFrozenColumns(2);
   }
 
-  // existing rows -> pid order + fallback name/cat/link (for delisted pids)
+  // existing rows -> pid order + fallback name/cat/link/price (for delisted pids)
   var lastRow = sh.getLastRow(), existOrder = [], fallback = {};
   if (lastRow >= 2) {
     var block = sh.getRange(2, 1, lastRow - 1, STATIC).getValues();
     for (var i = 0; i < block.length; i++) {
       var pp = block[i][0];
       existOrder.push(pp);
-      fallback[pp] = { name: block[i][1], cat: block[i][2], link: block[i][4] };
+      fallback[pp] = { name: block[i][1], cat: block[i][2], link: block[i][5] };
     }
   }
   var seen = {};
@@ -127,33 +135,33 @@ function writeSheet_(ss, data, order) {
   var fullOrder = existOrder.slice();
   order.forEach(function (p) { if (!seen[p]) { fullOrder.push(p); seen[p] = 1; } });
 
-  // build static rows + today's min live price per row
+  // build static rows + today's price per row
   var rows = [], mins = [];
   for (var r = 0; r < fullOrder.length; r++) {
     var pid = fullOrder[r], d = data[pid], row, min = null;
     if (d) {
-      row = [pid, d.name, d.cat, d.nd, PDP_BASE + Number(pid).toString(36)];
-      var minAt = "", max = null, mpLive = false, liveN = 0, lp = [];
+      var max = null, mpLive = false, liveAt = [];
       for (var s2 = 0; s2 < STORES.length; s2++) {
         var e = d.stores[STORES[s2].name];
-        if (e) {
-          row.push(e.price, "✓"); liveN++;
+        if (e && e.price != null) {
+          liveAt.push(STORES[s2].name);
           if (STORES[s2].name === "MP") mpLive = true;
-          if (e.price != null) {
-            lp.push(e.price);
-            if (min === null || e.price < min) { min = e.price; minAt = STORES[s2].name; }
-            if (max === null || e.price > max) max = e.price;
-          }
-        } else { row.push("", "OOS"); }
+          if (min === null || e.price < min) min = e.price;
+          if (max === null || e.price > max) max = e.price;
+        }
       }
-      row.push(min === null ? "" : min, minAt);
-      row.push(lp.length ? (min === max ? ("Same ₹" + min) : ("Varies ₹" + min + "–₹" + max)) : "");
-      row.push((!mpLive && liveN > 0) ? "YES" : "");
+      var priceCell = (min === null) ? "" : (min === max ? min : (min + "–" + max)); // same -> number; rare vary -> range
+      row = [pid, d.name, d.cat, d.nd, priceCell, PDP_BASE + Number(pid).toString(36)];
+      for (var s2b = 0; s2b < STORES.length; s2b++) {
+        row.push(d.stores[STORES[s2b].name] ? "✓" : "OOS");
+      }
+      row.push(liveAt.join(", "));
+      row.push((!mpLive && liveAt.length > 0) ? "YES" : "");
     } else {
       var fb = fallback[pid] || { name: "", cat: "", link: "" };
-      row = [pid, fb.name, fb.cat, "", fb.link];
-      for (var s3 = 0; s3 < STORES.length; s3++) row.push("", "OOS");
-      row.push("", "", "", "");
+      row = [pid, fb.name, fb.cat, "", "", fb.link];
+      for (var s3 = 0; s3 < STORES.length; s3++) row.push("OOS");
+      row.push("", "");
     }
     rows.push(row);
     mins.push(min === null ? "" : min);
@@ -162,10 +170,10 @@ function writeSheet_(ss, data, order) {
   var nR = rows.length;
   if (nR) sh.getRange(2, 1, nR, STATIC).setValues(rows);
 
-  // colour static: stock cells, flag, price-across
+  // colour static: stock cells + MP-OOS flag
   if (nR) {
     for (var s4 = 0; s4 < STORES.length; s4++) {
-      var stkCol = 6 + s4 * 2 + 1;
+      var stkCol = 6 + s4 + 1;
       var rng = sh.getRange(2, stkCol, nR, 1), v = rng.getValues(), bg = [];
       for (var k = 0; k < v.length; k++) bg.push([v[k][0] === "OOS" ? "#ffebee" : "#e8f5e9"]);
       rng.setBackgrounds(bg);
@@ -173,9 +181,6 @@ function writeSheet_(ss, data, order) {
     var fr = sh.getRange(2, STATIC, nR, 1), fv = fr.getValues(), fb2 = [];
     for (var k2 = 0; k2 < fv.length; k2++) fb2.push([fv[k2][0] === "YES" ? "#fff176" : null]);
     fr.setBackgrounds(fb2);
-    var sr = sh.getRange(2, STATIC - 1, nR, 1), sv = sr.getValues(), sb = [];
-    for (var k3 = 0; k3 < sv.length; k3++) sb.push([String(sv[k3][0]).indexOf("Varies") === 0 ? "#ffe0b2" : null]);
-    sr.setBackgrounds(sb);
   }
 
   // dated price column (newest-first) at STATIC+1 ; green=down, red=up vs previous
