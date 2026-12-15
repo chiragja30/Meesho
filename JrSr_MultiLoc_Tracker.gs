@@ -226,6 +226,33 @@ function writeSheet_(ss, data, order) {
   SpreadsheetApp.flush();
 }
 
+/* ---- FEASIBILITY TEST: can GAS fetch Flipkart/Amazon prices? ---- */
+function testMarketplaces() {
+  var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+  var urls = [
+    ["Flipkart-baby", "https://www.flipkart.com/jr-sr-advanced-leak-protection-pant-diapers-l/p/itm3025ff6dc2cd7?pid=DPRGTHKJHZWY8VQP"],
+    ["Flipkart-adult", "https://www.flipkart.com/jr-sr-pull-up-pants-wetness-indicator-76-127-cm-30-50-pack-6-adult-diapers-l/p/itmfba608fa0bb73?pid=DPRGTSEUMFY7DMF8"],
+    ["Amazon-store", "https://www.amazon.in/stores/page/C57B1433-D575-4913-826A-A6846B8FF7BB"],
+    ["Amazon-product", "https://www.amazon.in/dp/B0CJNRTQH3"]
+  ];
+  urls.forEach(function (u) {
+    try {
+      var res = UrlFetchApp.fetch(u[1], { muteHttpExceptions: true, followRedirects: true,
+        headers: { "user-agent": UA, "accept": "text/html,application/xhtml+xml", "accept-language": "en-IN,en;q=0.9" } });
+      var code = res.getResponseCode();
+      var t = res.getContentText();
+      var hasFsp = /"fsp"\s*:\s*\d+/.test(t);
+      var hasPriceWhole = /priceToPay|a-price-whole|"finalPrice"/.test(t);
+      var hasRupee = /₹|&#8377;|\\u20b9/.test(t);
+      var blocked = /captcha|automated access|To discuss automated|Enter the characters you see|unusual traffic|Robot Check/i.test(t);
+      Logger.log(u[0] + " -> code=" + code + " len=" + t.length +
+        " fsp=" + hasFsp + " priceTag=" + hasPriceWhole + " rupee=" + hasRupee + " BLOCKED=" + blocked);
+    } catch (e) {
+      Logger.log(u[0] + " -> ERROR " + String(e).slice(0, 80));
+    }
+  });
+}
+
 /* ---- schedule: har 3 din auto-run ---- */
 function setupSchedule() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
