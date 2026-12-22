@@ -220,6 +220,21 @@ function writePriceSheet_(ss, sheetName, data, order, staticCols, rowFn, headers
   SpreadsheetApp.flush();
 }
 
+/* ---- DEBUG: Meesho PDP anonymous HTML — real product price kahan? ---- */
+function dumpMeeshoPdp() {
+  var slug = "fm224o"; // pid 944040264, asli page price 969
+  var res = UrlFetchApp.fetch("https://www.meesho.com/s/p/" + slug, { muteHttpExceptions: true,
+    headers: { "user-agent": BROWSER_UA, "accept": "text/html", "accept-language": "en-IN,en;q=0.9" } });
+  var t = res.getContentText();
+  Logger.log("code=" + res.getResponseCode() + " len=" + t.length);
+  Logger.log("minPrices=" + (t.match(/"min_product_price":\d+/g) || []).slice(0, 8).join(" "));
+  Logger.log("has969=" + (t.indexOf("969") >= 0) + " countMinPrice=" + (t.match(/"min_product_price"/g) || []).length);
+  Logger.log("sppProduct=" + (t.match(/"product_id":\d+[\s\S]{0,120}?"price":\d+/) || ["none"])[0].slice(0, 120));
+  Logger.log("priceFields=" + (t.match(/"(single_product_price|product_price|selling_price|offered_price|final_price)":\d+/g) || []).slice(0, 6).join(" "));
+  var at = t.indexOf('"min_product_price"');
+  Logger.log("ctx=" + (at >= 0 ? t.substr(at - 140, 200).replace(/\s+/g, " ") : "n/a"));
+}
+
 /* ---- INSPECT: Amazon product page price + variation ASIN structure ---- */
 function testMarketplaces() {
   var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
