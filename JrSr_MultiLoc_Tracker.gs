@@ -141,15 +141,14 @@ function fetchMeeshoPrices_(pids) {
           var m = t.match(/"min_product_price":(\d+)/);
           if (ins && ins[1] === "false") price = "OOS";
           else if (m) price = Number(m[1]);
-          // product name: "name":"..." jisme Jr Sr + diaper/pant/wipe ho.
-          // Detailed name (jisme "Counts"/"|" ho) ko prefer karo, generic catalog name ko nahi.
-          var cands = t.match(/"name":"((?:[^"\\]|\\.){5,200})"/g) || [];
+          // product name: "name" ya "product_name" field; sabse POORA (longest) jr-product name lo
+          // (chhota "name" me size hota hai, poora "product_name" me "Pack of N"/"Counts" bhi)
+          var cands = t.match(/"(?:product_name|name)":"((?:[^"\\]|\\.){5,200})"/g) || [];
           for (var q = 0; q < cands.length; q++) {
-            var c = cands[q].replace(/^"name":"/, "").replace(/"$/, "")
+            var c = cands[q].replace(/^"[a-z_]+":"/, "").replace(/"$/, "")
                       .replace(/\\u0026/g, "&").replace(/\\"/g, '"').replace(/\\\//g, "/").replace(/\s+/g, " ").trim();
-            if (!/jr\.?\s*sr/i.test(c) || !/(diaper|pant|count|pack|wipe)/i.test(c)) continue;
-            if (/count/i.test(c) || c.indexOf("|") >= 0) { nm = c; break; } // detailed -> le lo
-            if (!nm) nm = c;                                                // warna generic fallback
+            if (!/jr\.?\s*sr/i.test(c) || !/(diaper|pant|wipe)/i.test(c)) continue;
+            if (c.length > nm.length) nm = c; // fullest product name
           }
         }
       } catch (e2) {}
@@ -180,7 +179,7 @@ function deriveMaster_(name) {
   else if (/\bsmall\b/.test(low)) size = "S";
   else { var sm = n.match(/\|\s*(XXXL|XXL|XL|NB|M|L|S)\s*\|/i); if (sm) size = sm[1].toUpperCase(); }
   var cm = n.match(/(\d+)\s*Counts?/i);
-  var cnt = cm ? cm[1] : "";
+  var cnt = cm ? cm[1] : ((n.match(/Pack of\s*(\d+)/i) || [])[1] || ""); // Counts, warna "Pack of N"
   if (size && cnt) return type + " " + size + cnt;
   if (size) return type + " " + size;
   return type;
