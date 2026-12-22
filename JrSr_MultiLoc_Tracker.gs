@@ -196,14 +196,23 @@ function writePriceSheet_(ss, sheetName, data, order, staticCols, rowFn, headers
   if (nR) sh.getRange(2, 1, nR, staticCols).setValues(rows);
 
   // dated price column at staticCols+1 (newest-first).
-  // Agar aaj ki column pehle se hai (retry / dusra run) to usi ko update karo, nayi mat banao.
-  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "dd-MMM");
-  var curHdr = (sh.getLastColumn() >= staticCols + 1) ? String(sh.getRange(1, staticCols + 1).getValue()) : "";
-  if (curHdr !== today) {
-    sh.insertColumnBefore(staticCols + 1);
-    sh.getRange(1, staticCols + 1).setValue(today)
-      .setFontWeight("bold").setBackground("#1b5e20").setFontColor("#ffffff");
+  var tz = Session.getScriptTimeZone() || "Asia/Kolkata";
+  var today = Utilities.formatDate(new Date(), tz, "dd-MMM");
+  // Sheets "22-Dec" ko date bana deta hai, isliye header ko text (@) format me rakhte hain
+  // aur compare karte waqt date-object ko wapas "dd-MMM" me badalte hain.
+  function colDate_(col) {
+    var v = sh.getRange(1, col).getValue();
+    return (v instanceof Date) ? Utilities.formatDate(v, tz, "dd-MMM") : String(v);
   }
+  // pehle se aaj ki duplicate columns hon to ek me collapse karo
+  while (sh.getLastColumn() >= staticCols + 2 && colDate_(staticCols + 1) === today && colDate_(staticCols + 2) === today) {
+    sh.deleteColumn(staticCols + 1);
+  }
+  // aaj ki column pehle se hai (retry/dusra run)? to usi ko update karo, nayi mat banao
+  var haveToday = (sh.getLastColumn() >= staticCols + 1) && (colDate_(staticCols + 1) === today);
+  if (!haveToday) sh.insertColumnBefore(staticCols + 1);
+  sh.getRange(1, staticCols + 1).setNumberFormat("@").setValue(today)
+    .setFontWeight("bold").setBackground("#1b5e20").setFontColor("#ffffff");
   if (nR) {
     sh.getRange(2, staticCols + 1, nR, 1).setValues(prices.map(function (p) { return [p]; }));
     if (sh.getLastColumn() >= staticCols + 2) {
