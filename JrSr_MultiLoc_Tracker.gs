@@ -97,8 +97,7 @@ function trackMeesho() {
 
   Logger.log("Meesho feed " + report.join(" | ") + " | uniquePIDs=" + order.length);
   if (!allOk || order.length === 0) {
-    Logger.log("ABORT: incomplete Meesho feed (rate-limit). Sheet unchanged.");
-    return;
+    throw new Error("Meesho feed incomplete (block/rate-limit). Sheet unchanged.");
   }
 
   // Step 2: har LISTING ka apna price uske /s/p page se (catalog-min nahi)
@@ -112,8 +111,7 @@ function trackMeesho() {
 
   // SAFETY: bahut saare /s/p fail (block) -> sheet mat chhedo, purana data safe.
   if (got < order.length * 0.5) {
-    Logger.log("ABORT: too many /s/p failures (likely block). Sheet unchanged.");
-    return;
+    throw new Error("Meesho /s/p mostly failed (block). Sheet unchanged.");
   }
 
   writePriceSheet_(ss, MEESHO_SHEET, data, order, 3, function (d, pid) {
@@ -197,11 +195,15 @@ function writePriceSheet_(ss, sheetName, data, order, staticCols, rowFn, headers
   var nR = rows.length;
   if (nR) sh.getRange(2, 1, nR, staticCols).setValues(rows);
 
-  // new dated price column at staticCols+1 (newest-first)
+  // dated price column at staticCols+1 (newest-first).
+  // Agar aaj ki column pehle se hai (retry / dusra run) to usi ko update karo, nayi mat banao.
   var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "dd-MMM");
-  sh.insertColumnBefore(staticCols + 1);
-  sh.getRange(1, staticCols + 1).setValue(today)
-    .setFontWeight("bold").setBackground("#1b5e20").setFontColor("#ffffff");
+  var curHdr = (sh.getLastColumn() >= staticCols + 1) ? String(sh.getRange(1, staticCols + 1).getValue()) : "";
+  if (curHdr !== today) {
+    sh.insertColumnBefore(staticCols + 1);
+    sh.getRange(1, staticCols + 1).setValue(today)
+      .setFontWeight("bold").setBackground("#1b5e20").setFontColor("#ffffff");
+  }
   if (nR) {
     sh.getRange(2, staticCols + 1, nR, 1).setValues(prices.map(function (p) { return [p]; }));
     if (sh.getLastColumn() >= staticCols + 2) {
@@ -244,12 +246,47 @@ function testMarketplaces() {
  *   trackAmazon  -> Amazon (47+ ASINs)  (roz 8/12/16/20 baje, khaali rows)
  * Har sheet alag try/catch me, taaki ek fail ho to baaki chalti rahein.
  * ===================================================================== */
+var RETRY_GAP_HOURS = 3;   // fail hone par itne ghante baad retry
+var RETRY_MAX       = 4;   // max itni baar (uske baad agle daily run tak wait)
+
 function trackPrices() {
+  var ok = true;
   var jobs = [["Meesho", trackMeesho], ["Flipkart", trackFlipkart]];
   for (var j = 0; j < jobs.length; j++) {
     try { jobs[j][1](); }
-    catch (e) { Logger.log(jobs[j][0] + " ERROR: " + String(e).slice(0, 200)); }
+    catch (e) { ok = false; Logger.log(jobs[j][0] + " FAILED: " + String(e).slice(0, 200)); }
   }
+
+  var props = PropertiesService.getScriptProperties();
+  if (ok) {
+    props.deleteProperty("retryCount");
+    deleteRetryTriggers_();
+    Logger.log("trackPrices: sab OK.");
+    return;
+  }
+  // kuch fail hua (block) -> thodi der baad khud retry
+  var n = Number(props.getProperty("retryCount") || 0);
+  deleteRetryTriggers_();
+  if (n < RETRY_MAX) {
+    props.setProperty("retryCount", String(n + 1));
+    ScriptApp.newTrigger("retryTrackPrices").timeBased().after(RETRY_GAP_HOURS * 3600 * 1000).create();
+    Logger.log("trackPrices: fetch fail -> retry #" + (n + 1) + " ~" + RETRY_GAP_HOURS + "h me.");
+  } else {
+    props.deleteProperty("retryCount");
+    Logger.log("trackPrices: fetch fail -> max retries, agle daily run tak wait.");
+  }
+}
+
+// retry trigger yahan aata hai: fired trigger hatao, phir dobara chalao
+function retryTrackPrices() {
+  deleteRetryTriggers_();
+  trackPrices();
+}
+
+function deleteRetryTriggers_() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === "retryTrackPrices") ScriptApp.deleteTrigger(t);
+  });
 }
 
 var FLIPKART_SHEET = "Flipkart";
