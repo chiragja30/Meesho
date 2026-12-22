@@ -100,12 +100,14 @@ function trackMeesho() {
     throw new Error("Meesho feed incomplete (block/rate-limit). Sheet unchanged.");
   }
 
-  // Step 2: har LISTING ka apna price uske /s/p page se (catalog-min nahi)
-  var prices = fetchMeeshoPrices_(order), got = 0;
+  // Step 2: har LISTING ka apna price + asli product name uske /s/p page se
+  var info = fetchMeeshoPrices_(order), got = 0;
   for (var i = 0; i < order.length; i++) {
-    var pid = order[i], pr = prices[pid];
-    data[pid].price = (pr === undefined) ? null : pr;
-    if (typeof pr === "number") got++;
+    var pid = order[i], res = info[pid] || {};
+    data[pid].price = (res.price === undefined) ? null : res.price;
+    if (res.name) data[pid].name = res.name;          // catalog name ki jagah asli product name
+    data[pid].master = deriveMaster_(data[pid].name); // Master SKU: type+size+counts
+    if (typeof res.price === "number") got++;
   }
   Logger.log("Meesho per-listing priced OK=" + got + "/" + order.length);
 
@@ -114,12 +116,12 @@ function trackMeesho() {
     throw new Error("Meesho /s/p mostly failed (block). Sheet unchanged.");
   }
 
-  writePriceSheet_(ss, MEESHO_SHEET, data, order, 3, function (d, pid) {
-    return [pid, d.name, PDP_BASE + Number(pid).toString(36)]; // PID, SKU Name, Link
-  }, ["PID", "SKU Name", "Link"], "Jr Sr All Locations");
+  writePriceSheet_(ss, MEESHO_SHEET, data, order, 4, function (d, pid) {
+    return [pid, d.name, d.master || "", PDP_BASE + Number(pid).toString(36)]; // PID, Product Name, Master SKU, Link
+  }, ["PID", "Product Name", "Master SKU", "Link"], "Jr Sr All Locations");
 }
 
-/* ---- har member PID ka apna price /s/p page se (fetchAll batches) ---- */
+/* ---- har member PID ka apna price + product name /s/p page se (fetchAll batches) ---- */
 function fetchMeeshoPrices_(pids) {
   var out = {}, CHUNK = 50;
   for (var i = 0; i < pids.length; i += CHUNK) {
@@ -131,21 +133,56 @@ function fetchMeeshoPrices_(pids) {
     var resps = null;
     try { resps = UrlFetchApp.fetchAll(reqs); } catch (e) { resps = null; }
     for (var j = 0; j < slice.length; j++) {
-      var pid = slice[j], val = null;
+      var pid = slice[j], price = null, nm = "";
       try {
         if (resps && resps[j] && resps[j].getResponseCode() === 200) {
           var t = resps[j].getContentText();
           var ins = t.match(/"in_stock":(true|false)/);
           var m = t.match(/"min_product_price":(\d+)/);
-          if (ins && ins[1] === "false") val = "OOS";
-          else if (m) val = Number(m[1]);
+          if (ins && ins[1] === "false") price = "OOS";
+          else if (m) price = Number(m[1]);
+          // product name: "name":"..." jisme Jr Sr + diaper/pant/count/pack/wipe ho
+          var cands = t.match(/"name":"((?:[^"\\]|\\.){5,160})"/g) || [];
+          for (var q = 0; q < cands.length; q++) {
+            var c = cands[q].replace(/^"name":"/, "").replace(/"$/, "");
+            if (/jr\.?\s*sr/i.test(c) && /(diaper|pant|count|pack|wipe)/i.test(c)) {
+              nm = c.replace(/\\u0026/g, "&").replace(/\\"/g, '"').replace(/\\\//g, "/").replace(/\s+/g, " ").trim();
+              break;
+            }
+          }
         }
       } catch (e2) {}
-      out[pid] = val;
+      out[pid] = { price: price, name: nm };
     }
     Utilities.sleep(400); // Meesho ko breathing room
   }
   return out;
+}
+
+/* ---- product name se Master SKU derive karo: type + size + counts ---- */
+function deriveMaster_(name) {
+  var n = String(name || "");
+  if (!n) return "";
+  var low = n.toLowerCase();
+  if (/wipe/.test(low)) {
+    var nums = (n.match(/\d+/g) || []).map(Number);
+    return nums.length ? ("Wipes " + Math.max.apply(null, nums)) : "Wipes";
+  }
+  var type = /adult/.test(low) ? "Adult Diaper" : "Baby Diaper";
+  var size = "";
+  if (/xxxl/.test(low)) size = "XXXL";
+  else if (/xxl/.test(low)) size = "XXL";
+  else if (/extra\s*large/.test(low)) size = "XL";
+  else if (/new\s*born/.test(low)) size = "NB";
+  else if (/\bmedium\b/.test(low)) size = "M";
+  else if (/\blarge\b/.test(low)) size = "L";
+  else if (/\bsmall\b/.test(low)) size = "S";
+  else { var sm = n.match(/\|\s*(XXXL|XXL|XL|NB|M|L|S)\s*\|/i); if (sm) size = sm[1].toUpperCase(); }
+  var cm = n.match(/(\d+)\s*Counts?/i);
+  var cnt = cm ? cm[1] : "";
+  if (size && cnt) return type + " " + size + cnt;
+  if (size) return type + " " + size;
+  return type;
 }
 
 /* ---- generic price-only sheet writer (reusable for all marketplaces) ----
