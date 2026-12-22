@@ -77,6 +77,7 @@ function trackMeesho() {
   var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   var data = {}, order = [], report = [], allOk = true;
 
+  // Step 1: feed se catalog -> member PIDs + naam (price yahan NAHI, wo catalog-min hoti hai)
   for (var s = 0; s < STORES.length; s++) {
     var st = STORES[s];
     var cats = fetchStoreCatalogs_(st.mask);
@@ -90,23 +91,63 @@ function trackMeesho() {
       for (var p = 0; p < pids.length; p++) {
         var pid = pids[p];
         if (!data[pid]) { data[pid] = { name: cat.name || "", price: null }; order.push(pid); }
-        var pr = cat.min_product_price;
-        if (pr != null && (data[pid].price === null || pr < data[pid].price)) data[pid].price = pr;
       }
     }
   }
 
-  Logger.log("Meesho fetched " + report.join(" | ") + " | uniquePIDs=" + order.length);
-
-  // SAFETY: agar koi store 0 de (block) to sheet ko chhedo mat — purana data safe.
+  Logger.log("Meesho feed " + report.join(" | ") + " | uniquePIDs=" + order.length);
   if (!allOk || order.length === 0) {
-    Logger.log("ABORT: incomplete Meesho fetch (rate-limit). Sheet unchanged.");
+    Logger.log("ABORT: incomplete Meesho feed (rate-limit). Sheet unchanged.");
+    return;
+  }
+
+  // Step 2: har LISTING ka apna price uske /s/p page se (catalog-min nahi)
+  var prices = fetchMeeshoPrices_(order), got = 0;
+  for (var i = 0; i < order.length; i++) {
+    var pid = order[i], pr = prices[pid];
+    data[pid].price = (pr === undefined) ? null : pr;
+    if (typeof pr === "number") got++;
+  }
+  Logger.log("Meesho per-listing priced OK=" + got + "/" + order.length);
+
+  // SAFETY: bahut saare /s/p fail (block) -> sheet mat chhedo, purana data safe.
+  if (got < order.length * 0.5) {
+    Logger.log("ABORT: too many /s/p failures (likely block). Sheet unchanged.");
     return;
   }
 
   writePriceSheet_(ss, MEESHO_SHEET, data, order, 3, function (d, pid) {
     return [pid, d.name, PDP_BASE + Number(pid).toString(36)]; // PID, SKU Name, Link
   }, ["PID", "SKU Name", "Link"], "Jr Sr All Locations");
+}
+
+/* ---- har member PID ka apna price /s/p page se (fetchAll batches) ---- */
+function fetchMeeshoPrices_(pids) {
+  var out = {}, CHUNK = 50;
+  for (var i = 0; i < pids.length; i += CHUNK) {
+    var slice = pids.slice(i, i + CHUNK);
+    var reqs = slice.map(function (pid) {
+      return { url: PDP_BASE + Number(pid).toString(36), muteHttpExceptions: true,
+               headers: { "user-agent": BROWSER_UA } };
+    });
+    var resps = null;
+    try { resps = UrlFetchApp.fetchAll(reqs); } catch (e) { resps = null; }
+    for (var j = 0; j < slice.length; j++) {
+      var pid = slice[j], val = null;
+      try {
+        if (resps && resps[j] && resps[j].getResponseCode() === 200) {
+          var t = resps[j].getContentText();
+          var ins = t.match(/"in_stock":(true|false)/);
+          var m = t.match(/"min_product_price":(\d+)/);
+          if (ins && ins[1] === "false") val = "OOS";
+          else if (m) val = Number(m[1]);
+        }
+      } catch (e2) {}
+      out[pid] = val;
+    }
+    Utilities.sleep(400); // Meesho ko breathing room
+  }
+  return out;
 }
 
 /* ---- generic price-only sheet writer (reusable for all marketplaces) ----
