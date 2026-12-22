@@ -141,14 +141,15 @@ function fetchMeeshoPrices_(pids) {
           var m = t.match(/"min_product_price":(\d+)/);
           if (ins && ins[1] === "false") price = "OOS";
           else if (m) price = Number(m[1]);
-          // product name: "name":"..." jisme Jr Sr + diaper/pant/count/pack/wipe ho
-          var cands = t.match(/"name":"((?:[^"\\]|\\.){5,160})"/g) || [];
+          // product name: "name":"..." jisme Jr Sr + diaper/pant/wipe ho.
+          // Detailed name (jisme "Counts"/"|" ho) ko prefer karo, generic catalog name ko nahi.
+          var cands = t.match(/"name":"((?:[^"\\]|\\.){5,200})"/g) || [];
           for (var q = 0; q < cands.length; q++) {
-            var c = cands[q].replace(/^"name":"/, "").replace(/"$/, "");
-            if (/jr\.?\s*sr/i.test(c) && /(diaper|pant|count|pack|wipe)/i.test(c)) {
-              nm = c.replace(/\\u0026/g, "&").replace(/\\"/g, '"').replace(/\\\//g, "/").replace(/\s+/g, " ").trim();
-              break;
-            }
+            var c = cands[q].replace(/^"name":"/, "").replace(/"$/, "")
+                      .replace(/\\u0026/g, "&").replace(/\\"/g, '"').replace(/\\\//g, "/").replace(/\s+/g, " ").trim();
+            if (!/jr\.?\s*sr/i.test(c) || !/(diaper|pant|count|pack|wipe)/i.test(c)) continue;
+            if (/count/i.test(c) || c.indexOf("|") >= 0) { nm = c; break; } // detailed -> le lo
+            if (!nm) nm = c;                                                // warna generic fallback
           }
         }
       } catch (e2) {}
