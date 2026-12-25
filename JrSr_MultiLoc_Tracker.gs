@@ -800,26 +800,44 @@ var COMPETITORS = [
   {t:'B',sz:'XXXL',pcs:24,br:'Bumtum',slug:'4hff2d'},
 ];
 
+// Fetch competitor live prices. Chunked (CH per burst) with sleeps so Meesho
+// doesn't rate-limit the batch; one retry pass for the ones that came back empty.
+function fetchCompSlugs_(idxs) {
+  var got = {}, CH = 10;
+  for (var s = 0; s < idxs.length; s += CH) {
+    var slice = idxs.slice(s, s + CH);
+    var reqs = slice.map(function (i) {
+      return { url: PDP_BASE + COMPETITORS[i].slug, muteHttpExceptions: true, headers: { "user-agent": BROWSER_UA } };
+    });
+    var resps = null; try { resps = UrlFetchApp.fetchAll(reqs); } catch (e) { resps = null; }
+    for (var k = 0; k < slice.length; k++) {
+      var price = null;
+      try {
+        if (resps && resps[k] && resps[k].getResponseCode() === 200) {
+          var t = resps[k].getContentText();
+          var ins = t.match(/"in_stock":(true|false)/), m = t.match(/"min_product_price":(\d+)/);
+          if (ins && ins[1] === "false") price = "OOS"; else if (m) price = Number(m[1]);
+        }
+      } catch (e2) {}
+      if (price !== null) got[slice[k]] = price;
+    }
+    Utilities.sleep(1500);
+  }
+  return got;
+}
+
 function getCompetitorData_() {
-  var out = [];
-  var reqs = COMPETITORS.map(function (c) {
-    return { url: PDP_BASE + c.slug, muteHttpExceptions: true, headers: { "user-agent": BROWSER_UA } };
-  });
-  var resps = null; try { resps = UrlFetchApp.fetchAll(reqs); } catch (e) { resps = null; }
-  for (var j = 0; j < COMPETITORS.length; j++) {
-    var c = COMPETITORS[j], price = null;
-    try {
-      if (resps && resps[j] && resps[j].getResponseCode() === 200) {
-        var t = resps[j].getContentText();
-        var ins = t.match(/"in_stock":(true|false)/), m = t.match(/"min_product_price":(\d+)/);
-        if (ins && ins[1] === "false") price = "OOS"; else if (m) price = Number(m[1]);
-      }
-    } catch (e2) {}
+  var all = COMPETITORS.map(function (_, i) { return i; });
+  var got = fetchCompSlugs_(all);
+  // retry the ones that returned nothing
+  var missed = all.filter(function (i) { return !(i in got); });
+  if (missed.length) { Utilities.sleep(5000); var got2 = fetchCompSlugs_(missed); for (var key in got2) got[key] = got2[key]; }
+  return COMPETITORS.map(function (c, i) {
+    var price = (i in got) ? got[i] : null;
     var type = c.t === "A" ? "Adult" : "Baby";
     var rpc = (typeof price === "number" && c.pcs) ? price / c.pcs : null;
-    out.push({ type: type, size: c.sz, pcs: c.pcs, brand: c.br, slug: c.slug, price: price, rpc: rpc });
-  }
-  return out;
+    return { type: type, size: c.sz, pcs: c.pcs, brand: c.br, slug: c.slug, price: price, rpc: rpc };
+  });
 }
 
 function writeCompetitorSheet_(ss, comp) {
@@ -934,9 +952,14 @@ function writeListingActions_(ss, map) {
 function updateCompetitorAndPlan() {
   var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   var comp = getCompetitorData_();
+  var live = comp.filter(function (c) { return typeof c.price === "number"; }).length;
+  // Guard: a throttled run (few live prices) must not wipe a good plan. Need >=40% live.
+  if (live < Math.ceil(comp.length * 0.4)) {
+    Logger.log("Competitor fetch throttled (live=" + live + "/" + comp.length + ") - keeping previous plan, sheets untouched.");
+    return;
+  }
   writeCompetitorSheet_(ss, comp);
   var pm = buildPlan_(ss, comp);
   writeListingActions_(ss, pm || {});
-  var live = comp.filter(function (c) { return typeof c.price === "number"; }).length;
   Logger.log("Competitor+Plan updated. live comp=" + live + "/" + comp.length);
 }
