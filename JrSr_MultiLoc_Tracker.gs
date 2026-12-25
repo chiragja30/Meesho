@@ -293,7 +293,7 @@ var RETRY_MAX       = 4;   // max itni baar (uske baad agle daily run tak wait)
 
 function trackPrices() {
   var ok = true;
-  var jobs = [["Meesho", trackMeesho], ["Flipkart", trackFlipkart]];
+  var jobs = [["Meesho", trackMeesho], ["Flipkart", trackFlipkart], ["Plan", updateCompetitorAndPlan]];
   for (var j = 0; j < jobs.length; j++) {
     try { jobs[j][1](); }
     catch (e) { ok = false; Logger.log(jobs[j][0] + " FAILED: " + String(e).slice(0, 200)); }
@@ -748,4 +748,155 @@ function onOpen() {
     .addItem("Run Amazon only", "trackAmazon")
     .addItem("Setup auto-run (daily)", "setupSchedule")
     .addToUi();
+}
+
+/* ===== COMPETITOR TRACKING + PRICING PLAN ===== */
+var COMPETITORS = [
+  {t:'A',sz:'L',pcs:10,br:'Caresouth',slug:'90mkum'},
+  {t:'A',sz:'L',pcs:20,br:'Not Out',slug:'68m92k'},
+  {t:'A',sz:'L',pcs:60,br:'Lyfcare',slug:'1x3f9u'},
+  {t:'A',sz:'M',pcs:10,br:'Kindfit',slug:'51y034'},
+  {t:'A',sz:'M',pcs:20,br:'Evelance',slug:'8y2yiu'},
+  {t:'A',sz:'M',pcs:30,br:'Kindfit',slug:'79cf9i'},
+  {t:'A',sz:'M',pcs:60,br:'Lyfcare',slug:'6qho18'},
+  {t:'A',sz:'XL',pcs:10,br:'Pomee Buzz',slug:'6lzc8y'},
+  {t:'A',sz:'XL',pcs:20,br:'Not Out',slug:'68m9cs'},
+  {t:'B',sz:'L',pcs:24,br:'Little Angel',slug:'12ml8i'},
+  {t:'B',sz:'L',pcs:28,br:'Teddyy',slug:'9scj5j'},
+  {t:'B',sz:'L',pcs:30,br:'Duggu',slug:'69zuvu'},
+  {t:'B',sz:'L',pcs:48,br:'Honey Bunny',slug:'3ev326'},
+  {t:'B',sz:'L',pcs:50,br:'Kiddysoft',slug:'ahxkgu'},
+  {t:'B',sz:'L',pcs:60,br:'Little Smile',slug:'7luso8'},
+  {t:'B',sz:'L',pcs:62,br:'Honey Bunny',slug:'6nmel7'},
+  {t:'B',sz:'M',pcs:32,br:'Duggu',slug:'69zval'},
+  {t:'B',sz:'M',pcs:34,br:'Honey Bunny',slug:'3k1z2k'},
+  {t:'B',sz:'M',pcs:40,br:'Little Angel',slug:'13lqzt'},
+  {t:'B',sz:'M',pcs:54,br:'Honey Bunny',slug:'3ev0y7'},
+  {t:'B',sz:'M',pcs:68,br:'Honey Bunny',slug:'3exzx4'},
+  {t:'B',sz:'M',pcs:70,br:'Little Smile',slug:'7wj552'},
+  {t:'B',sz:'M',pcs:72,br:'Honey Bunny',slug:'6ndo2e'},
+  {t:'B',sz:'NB',pcs:36,br:'Bumtum',slug:'dib6ij'},
+  {t:'B',sz:'NB',pcs:40,br:'Bumtum',slug:'6etyk1'},
+  {t:'B',sz:'NB',pcs:44,br:'Little Smile',slug:'78v4sk'},
+  {t:'B',sz:'NB',pcs:56,br:'Honey Bunny',slug:'7s6hjm'},
+  {t:'B',sz:'NB',pcs:60,br:'Bumtum',slug:'4gnzxo'},
+  {t:'B',sz:'NB',pcs:84,br:'Honey Bunny',slug:'3f2hz7'},
+  {t:'B',sz:'S',pcs:38,br:'Duggu',slug:'7zuk85'},
+  {t:'B',sz:'S',pcs:40,br:'Kiddle Care',slug:'77k7l1'},
+  {t:'B',sz:'S',pcs:42,br:'Kiddysoft',slug:'403ks9'},
+  {t:'B',sz:'S',pcs:68,br:'Honey Bunny',slug:'3eumc5'},
+  {t:'B',sz:'S',pcs:76,br:'Little Smile',slug:'6t4bio'},
+  {t:'B',sz:'S',pcs:78,br:'Honey Bunny',slug:'78b8pv'},
+  {t:'B',sz:'S',pcs:80,br:'Honey Bunny',slug:'3ew92z'},
+  {t:'B',sz:'XL',pcs:24,br:'Bumtum',slug:'13cz5w'},
+  {t:'B',sz:'XL',pcs:26,br:'Honey Bunny',slug:'71j9v5'},
+  {t:'B',sz:'XL',pcs:50,br:'Little Smile',slug:'6t5b1k'},
+  {t:'B',sz:'XL',pcs:52,br:'Bumtum',slug:'fqtdd7'},
+  {t:'B',sz:'XL',pcs:54,br:'Honey Bunny',slug:'81r5a3'},
+  {t:'B',sz:'XXL',pcs:22,br:'Honey Bunny',slug:'70tu00'},
+  {t:'B',sz:'XXL',pcs:40,br:'Bumtum',slug:'93bxx5'},
+  {t:'B',sz:'XXL',pcs:44,br:'Honey Bunny',slug:'3eymwq'},
+  {t:'B',sz:'XXL',pcs:48,br:'Honey Bunny',slug:'81rrqj'},
+  {t:'B',sz:'XXXL',pcs:24,br:'Bumtum',slug:'4hff2d'},
+];
+
+function getCompetitorData_() {
+  var out = [];
+  var reqs = COMPETITORS.map(function (c) {
+    return { url: PDP_BASE + c.slug, muteHttpExceptions: true, headers: { "user-agent": BROWSER_UA } };
+  });
+  var resps = null; try { resps = UrlFetchApp.fetchAll(reqs); } catch (e) { resps = null; }
+  for (var j = 0; j < COMPETITORS.length; j++) {
+    var c = COMPETITORS[j], price = null;
+    try {
+      if (resps && resps[j] && resps[j].getResponseCode() === 200) {
+        var t = resps[j].getContentText();
+        var ins = t.match(/"in_stock":(true|false)/), m = t.match(/"min_product_price":(\d+)/);
+        if (ins && ins[1] === "false") price = "OOS"; else if (m) price = Number(m[1]);
+      }
+    } catch (e2) {}
+    var type = c.t === "A" ? "Adult" : "Baby";
+    var rpc = (typeof price === "number" && c.pcs) ? price / c.pcs : null;
+    out.push({ type: type, size: c.sz, pcs: c.pcs, brand: c.br, slug: c.slug, price: price, rpc: rpc });
+  }
+  return out;
+}
+
+function writeCompetitorSheet_(ss, comp) {
+  var sh = ss.getSheetByName("Competitor") || ss.insertSheet("Competitor");
+  sh.clear();
+  var hdr = ["Brand", "Type", "Size", "Pcs", "Price \u20b9", "\u20b9/pc", "Rating", "Link", "Updated"];
+  sh.getRange(1, 1, 1, hdr.length).setValues([hdr]).setFontWeight("bold").setBackground("#263238").setFontColor("#ffffff");
+  sh.setFrozenRows(1);
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "dd-MMM HH:mm");
+  var rows = comp.map(function (c) {
+    return [c.brand, c.type, c.size, c.pcs, (c.price == null ? "" : c.price),
+            (c.rpc == null ? "" : Math.round(c.rpc * 100) / 100), "", PDP_BASE + c.slug, today];
+  });
+  if (rows.length) sh.getRange(2, 1, rows.length, hdr.length).setValues(rows);
+}
+
+function parseMaster_(m) {
+  var s = String(m), low = s.toLowerCase();
+  var type = /adult/.test(low) ? "Adult" : (/wipe/.test(low) ? "Wipes" : "Baby");
+  var size = "", cnt = null;
+  var sc = s.match(/(XXXL|XXL|XL|NB|S|M|L)\s*(\d+)\s*$/i);
+  if (sc) { size = sc[1].toUpperCase(); cnt = Number(sc[2]); }
+  if (type === "Wipes") { var w = s.match(/(\d+)/); cnt = w ? Number(w[1]) : null; size = ""; }
+  return { type: type, size: size, count: cnt, prices: [] };
+}
+
+function buildPlan_(ss, comp) {
+  var compBy = {};
+  comp.forEach(function (c) { if (c.rpc == null) return; var k = c.type + "|" + c.size; (compBy[k] = compBy[k] || []).push(c); });
+  var sh = ss.getSheetByName(MEESHO_SHEET); var last = sh.getLastRow(); if (last < 2) return;
+  var vals = sh.getRange(2, 1, last - 1, 5).getValues(); // PID,Name,Master,Link,latestPrice
+  var grp = {};
+  for (var i = 0; i < vals.length; i++) {
+    var master = String(vals[i][2] || ""), price = vals[i][4];
+    if (!master || typeof price !== "number") continue;
+    if (!grp[master]) grp[master] = parseMaster_(master);
+    grp[master].prices.push(price);
+  }
+  var rows = [];
+  Object.keys(grp).forEach(function (m) {
+    var g = grp[m]; if (!g.prices.length || !g.count) return;
+    g.prices.sort(function (a, b) { return a - b; });
+    var med = g.prices[Math.floor(g.prices.length / 2)], mn = g.prices[0], mx = g.prices[g.prices.length - 1];
+    var ourRpc = med / g.count;
+    var list = compBy[g.type + "|" + g.size] || [], cc = null;
+    list.forEach(function (c) { if (!cc || Math.abs(c.pcs - g.count) < Math.abs(cc.pcs - g.count)) cc = c; });
+    var updated = "", raise = "", raisePct = "", note = "";
+    if (cc && cc.rpc) {
+      var target = Math.round(cc.rpc * 0.97 * g.count);   // 3% below competitor
+      var capped = Math.round(med * 1.08);                // 8% raise cap
+      if (target > med) { updated = Math.min(target, capped); raise = updated - med; note = (updated < target ? "capped @8%" : "~3% below comp"); }
+      else { updated = med; raise = 0; note = "already competitive (hold)"; }
+      raisePct = med ? (Math.round(raise / med * 1000) / 10 + "%") : "";
+    } else { note = (g.type === "Wipes" ? "wipes (no comp)" : "no comp match"); }
+    rows.push([m, g.type, g.size, g.count, g.prices.length, med, mn + "\u2013" + mx, Math.round(ourRpc * 100) / 100,
+               cc ? cc.brand : "", cc ? cc.pcs : "", (cc && cc.rpc) ? Math.round(cc.rpc * 100) / 100 : "",
+               updated, raise, raisePct, note]);
+  });
+  rows.sort(function (a, b) { return (a[1] + a[2] + ("0000" + (a[3] || 0)).slice(-4)).localeCompare(b[1] + b[2] + ("0000" + (b[3] || 0)).slice(-4)); });
+  var sh2 = ss.getSheetByName("Price vs Competitor") || ss.insertSheet("Price vs Competitor");
+  sh2.clear();
+  var hdr = ["Master SKU", "Type", "Size", "Count", "#List", "Existing WDRP", "Min\u2013Max", "Our \u20b9/pc", "Competitor", "Comp Pcs", "Comp \u20b9/pc", "Updated WDRP", "Raise \u20b9", "Raise %", "Note"];
+  sh2.getRange(1, 1, 1, hdr.length).setValues([hdr]).setFontWeight("bold").setBackground("#263238").setFontColor("#ffffff");
+  sh2.setFrozenRows(1); sh2.setFrozenColumns(1);
+  if (rows.length) sh2.getRange(2, 1, rows.length, hdr.length).setValues(rows);
+  if (rows.length) {
+    var rr = sh2.getRange(2, 13, rows.length, 1), rv = rr.getValues(), bg = [];
+    for (var k = 0; k < rv.length; k++) bg.push([(typeof rv[k][0] === "number" && rv[k][0] > 0) ? "#c8e6c9" : null]);
+    rr.setBackgrounds(bg);
+  }
+}
+
+function updateCompetitorAndPlan() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var comp = getCompetitorData_();
+  writeCompetitorSheet_(ss, comp);
+  buildPlan_(ss, comp);
+  var live = comp.filter(function (c) { return typeof c.price === "number"; }).length;
+  Logger.log("Competitor+Plan updated. live comp=" + live + "/" + comp.length);
 }
