@@ -926,9 +926,11 @@ function writeListingActions_(ss, map) {
     var gap = (typeof tgt === "number") ? tgt - price : "";
     var action = "", pause = "";
     if (typeof tgt === "number") {
+      var belowPct = Math.round((1 - price / tgt) * 100);
       if (price >= tgt) action = "Keep @WDRP";
-      else if (price >= tgt * 0.92) action = "Raise to " + tgt;
-      else { action = "PAUSE (low-ship)"; pause = Math.round((1 - price / tgt) * 100) + "% below"; }
+      else if (price >= tgt * 0.92) action = "Raise to " + tgt;              // within 1 step
+      else if (price >= tgt * 0.60) { action = "PAUSE (low-ship)"; pause = belowPct + "% below"; } // real cheap dragger
+      else { action = "CHECK (SKU mismatch?)"; pause = belowPct + "% below"; } // >40% off = likely wrong master grouping
     } else action = "no target";
     rows.push([master, name, price, tgt, gap, action, pause, link]);
   }
@@ -943,7 +945,7 @@ function writeListingActions_(ss, map) {
     var ac = sh3.getRange(2, 6, rows.length, 1).getValues(), bg = [];
     for (var k = 0; k < ac.length; k++) {
       var a = String(ac[k][0]);
-      bg.push([/PAUSE/.test(a) ? "#ffcdd2" : (/Raise/.test(a) ? "#fff9c4" : (/Keep/.test(a) ? "#c8e6c9" : null))]);
+      bg.push([/PAUSE/.test(a) ? "#ffcdd2" : (/CHECK/.test(a) ? "#ffe0b2" : (/Raise/.test(a) ? "#fff9c4" : (/Keep/.test(a) ? "#c8e6c9" : null)))]);
     }
     sh3.getRange(2, 6, rows.length, 1).setBackgrounds(bg);
   }
