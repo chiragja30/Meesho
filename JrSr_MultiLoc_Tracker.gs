@@ -858,7 +858,7 @@ function buildPlan_(ss, comp) {
     if (!grp[master]) grp[master] = parseMaster_(master);
     grp[master].prices.push(price);
   }
-  var rows = [];
+  var rows = [], outMap = {};
   Object.keys(grp).forEach(function (m) {
     var g = grp[m]; if (!g.prices.length || !g.count) return;
     g.prices.sort(function (a, b) { return a - b; });
@@ -877,6 +877,7 @@ function buildPlan_(ss, comp) {
     rows.push([m, g.type, g.size, g.count, g.prices.length, med, mn + "\u2013" + mx, Math.round(ourRpc * 100) / 100,
                cc ? cc.brand : "", cc ? cc.pcs : "", (cc && cc.rpc) ? Math.round(cc.rpc * 100) / 100 : "",
                updated, raise, raisePct, note]);
+    outMap[m] = { updated: (typeof updated === "number" ? updated : med), med: med };
   });
   rows.sort(function (a, b) { return (a[1] + a[2] + ("0000" + (a[3] || 0)).slice(-4)).localeCompare(b[1] + b[2] + ("0000" + (b[3] || 0)).slice(-4)); });
   var sh2 = ss.getSheetByName("Price vs Competitor") || ss.insertSheet("Price vs Competitor");
@@ -890,13 +891,52 @@ function buildPlan_(ss, comp) {
     for (var k = 0; k < rv.length; k++) bg.push([(typeof rv[k][0] === "number" && rv[k][0] > 0) ? "#c8e6c9" : null]);
     rr.setBackgrounds(bg);
   }
+  return outMap;
+}
+
+// Per-listing WDRP equalisation + low-shipping pause list.
+// For each master SKU, target = Updated WDRP (single price for all its listings).
+// Listing >= target -> Keep; within 8% below -> Raise to WDRP; >8% below -> Pause (low-ship drag).
+function writeListingActions_(ss, map) {
+  var sh = ss.getSheetByName(MEESHO_SHEET); var last = sh.getLastRow(); if (last < 2) return;
+  var vals = sh.getRange(2, 1, last - 1, 5).getValues(); // PID,Name,Master,Link,price
+  var rows = [];
+  for (var i = 0; i < vals.length; i++) {
+    var pid = vals[i][0], name = vals[i][1], master = String(vals[i][2] || ""), link = vals[i][3], price = vals[i][4];
+    if (!master || typeof price !== "number") continue;
+    var tgt = map[master] ? map[master].updated : "";
+    var gap = (typeof tgt === "number") ? tgt - price : "";
+    var action = "", pause = "";
+    if (typeof tgt === "number") {
+      if (price >= tgt) action = "Keep @WDRP";
+      else if (price >= tgt * 0.92) action = "Raise to " + tgt;
+      else { action = "PAUSE (low-ship)"; pause = Math.round((1 - price / tgt) * 100) + "% below"; }
+    } else action = "no target";
+    rows.push([master, name, price, tgt, gap, action, pause, link]);
+  }
+  rows.sort(function (a, b) { return String(a[0]).localeCompare(String(b[0])) || (b[3] - b[2]) - (a[3] - a[2]); });
+  var sh3 = ss.getSheetByName("WDRP Actions") || ss.insertSheet("WDRP Actions");
+  sh3.clear();
+  var hdr = ["Master SKU", "Product (listing)", "Existing WDRP", "Updated WDRP", "Gap \u20b9", "Action", "Pause note", "Link"];
+  sh3.getRange(1, 1, 1, hdr.length).setValues([hdr]).setFontWeight("bold").setBackground("#263238").setFontColor("#ffffff");
+  sh3.setFrozenRows(1);
+  if (rows.length) {
+    sh3.getRange(2, 1, rows.length, hdr.length).setValues(rows);
+    var ac = sh3.getRange(2, 6, rows.length, 1).getValues(), bg = [];
+    for (var k = 0; k < ac.length; k++) {
+      var a = String(ac[k][0]);
+      bg.push([/PAUSE/.test(a) ? "#ffcdd2" : (/Raise/.test(a) ? "#fff9c4" : (/Keep/.test(a) ? "#c8e6c9" : null))]);
+    }
+    sh3.getRange(2, 6, rows.length, 1).setBackgrounds(bg);
+  }
 }
 
 function updateCompetitorAndPlan() {
   var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   var comp = getCompetitorData_();
   writeCompetitorSheet_(ss, comp);
-  buildPlan_(ss, comp);
+  var pm = buildPlan_(ss, comp);
+  writeListingActions_(ss, pm || {});
   var live = comp.filter(function (c) { return typeof c.price === "number"; }).length;
   Logger.log("Competitor+Plan updated. live comp=" + live + "/" + comp.length);
 }
